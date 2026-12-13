@@ -504,7 +504,7 @@ function buildInitialSliderCourses(
   return [...byCode.entries()].map(([code, meta]) => ({
     id: code,
     label: `${code} • ${meta.title}`,
-    credits: meta.credits > 0 ? meta.credits : 3,
+    credits: Number.isFinite(meta.credits) && meta.credits >= 0 ? meta.credits : 3,
     gradeIdx: 4, // default B (8)
   }));
 }
@@ -600,6 +600,7 @@ function PrivacyPlannerField({
 }
 
 export interface CgpaCalcPanelProps {
+  doc?: Document;
   gradeData: ParsedGradeHistory | null;
   cachedGradeSummary?: CachedGradeSummary | null;
   cachedCourses?: readonly CachedCourseSummary[];
@@ -610,6 +611,7 @@ export interface CgpaCalcPanelProps {
  * Interactive Target CGPA Planner & Current Semester SGPA Slider calculator inside Shadow DOM.
  */
 export function CgpaCalcPanel({
+  doc,
   gradeData,
   cachedGradeSummary = null,
   cachedCourses,
@@ -785,9 +787,24 @@ export function CgpaCalcPanel({
           </div>
         </div>
 
-        {baseline && (
+        {baseline ? (
           <button type="button" className="vh-cgpa-btn" onClick={resetToParsed}>
             Reset to Pulled
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="vh-cgpa-btn"
+            onClick={() => {
+              const targetDoc =
+                doc ?? (typeof document !== 'undefined' ? document : null);
+              const trigger = targetDoc?.querySelector<HTMLElement>(
+                '#expandedSideBar a[data-url="examinations/examGradeView/StudentGradeHistory"], #sidePanel a[data-url="examinations/examGradeView/StudentGradeHistory"], a[data-url="examinations/examGradeView/StudentGradeHistory"]',
+              );
+              trigger?.click();
+            }}
+          >
+            Open Grade History
           </button>
         )}
       </div>
@@ -1041,7 +1058,7 @@ export function mountCgpaCalcUi(
         return null;
       }
 
-      const form = doc.querySelector('#studentGradeView');
+      const form = doc.querySelector('#studentGradeView, #studentGradeHistory');
       const mainSection =
         doc.querySelector('#main-section') ??
         doc.querySelector('#core-container') ??
@@ -1091,6 +1108,7 @@ export function mountCgpaCalcUi(
         }
         render(
           <CgpaCalcPanel
+            doc={doc}
             gradeData={gradeData}
             cachedGradeSummary={cachedGradeSummary}
             cachedCourses={cached?.courses}

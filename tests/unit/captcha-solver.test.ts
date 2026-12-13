@@ -20,7 +20,11 @@ import {
   EXPECTED_MODEL_BYTES,
   getEmbeddedCaptchaModel,
 } from '../../src/features/captcha-solver/model';
-import { decodeDataUrlToRgb } from '../../src/features/captcha-solver/preprocess';
+import {
+  decodeDataUrlToRgb,
+  saturationBlocks,
+  thresholdBlock,
+} from '../../src/features/captcha-solver/preprocess';
 import {
   solveDataUrl,
   solveImageElement,
@@ -1009,5 +1013,26 @@ describe('Offline VTOP Image CAPTCHA Solver (MIT vitap-mate port)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('guards against NaN propagation on pure-black (0, 0, 0) pixels in saturationBlocks and thresholdBlock (#6)', () => {
+    const rgb = new Uint8Array(CAPTCHA_WIDTH * CAPTCHA_HEIGHT * 3); // all pure black (0, 0, 0)
+    // Inject one non-black accent pixel inside first crop
+    const sampleOffset = (15 * CAPTCHA_WIDTH + 32) * 3;
+    rgb[sampleOffset] = 200;
+    rgb[sampleOffset + 1] = 20;
+    rgb[sampleOffset + 2] = 20;
+
+    const blocks = saturationBlocks(rgb, CAPTCHA_WIDTH, CAPTCHA_HEIGHT);
+    expect(blocks).toHaveLength(6);
+    for (const block of blocks) {
+      expect([...block].every(Number.isFinite)).toBe(true);
+      const bits = thresholdBlock(block);
+      expect(bits).toHaveLength(CAPTCHA_INPUTS);
+    }
+
+    const nanGuardBlock = new Float32Array([Number.NaN, 10, 200, 0]);
+    const nanSafeBits = thresholdBlock(nanGuardBlock);
+    expect([...nanSafeBits]).toEqual([0, 0, 1, 0]);
   });
 });

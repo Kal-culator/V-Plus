@@ -291,7 +291,7 @@ export function syncSidePanelClearance(doc: Document): void {
     if (headerRect.height > 0) {
       const minPadTop = Math.max(66, Math.ceil(headerRect.height));
       const currentPad = Number.parseFloat(doc.body.style.paddingTop || '0') || 0;
-      if (currentPad < minPadTop || (currentPad > minPadTop && headerRect.height <= 66)) {
+      if (Math.abs(currentPad - minPadTop) > 0.5) {
         doc.body.style.paddingTop = `${minPadTop}px`;
       }
     }
@@ -386,11 +386,7 @@ export function syncSidePanelClearance(doc: Document): void {
     if (innerRect.width <= 0) {
       continue;
     }
-    const effectiveLeft =
-      innerRect.left +
-      (coreContainer instanceof HTMLElement && coreContainer.contains(inner)
-        ? coreAddedPx
-        : 0);
+    const effectiveLeft = innerRect.left;
     if (activeRight > effectiveLeft + 1) {
       const innerCssPad = Number.parseFloat(win.getComputedStyle(inner).paddingLeft) || 0;
       const innerNeeded = Math.ceil(activeRight - effectiveLeft + SIDEBAR_GUTTER_PX);

@@ -186,4 +186,57 @@ describe('Marks summary grouping, alignment, and privacy masking', () => {
     expect(sub.textContent).toContain('80.5%');
     expect(card.querySelector('[data-vtop-privacy-toolbar="true"]')).toBeNull();
   });
+
+  it('excludes unposted courses from header average, handles zero-posted fallback (#22), and tags host/style elements (#12)', () => {
+    document.body.innerHTML = `
+      <div id="main-section">
+        <form id="studentMarkView">
+          <table class="customTable">
+            <tbody>
+              <tr class="tableContent">
+                <td>1</td><td>C1</td><td>CSE1001</td><td>Posted Course</td><td>Theory Only</td><td>FFCS</td><td>FAC1</td><td>A1</td><td>CBL</td>
+              </tr>
+              <tr class="tableContent">
+                <td colspan="9">
+                  <table class="customTable-level1"><tbody>
+                    <tr class="tableHeader-level1"><td>1</td><td>Mark Title</td><td>Max</td><td>Wt</td><td>Status</td><td>Scored</td><td>WMark</td><td>Rem</td></tr>
+                    <tr class="tableContent-level1"><td>1</td><td>CAT1</td><td>50</td><td>20</td><td>Present</td><td>40</td><td>16</td><td>-</td></tr>
+                  </tbody></table>
+                </td>
+              </tr>
+              <tr class="tableContent">
+                <td>2</td><td>C2</td><td>CSE1002</td><td>Unposted Course</td><td>Theory Only</td><td>FFCS</td><td>FAC2</td><td>B1</td><td>CBL</td>
+              </tr>
+              <tr class="tableContent">
+                <td colspan="9">
+                  <table class="customTable-level1"><tbody>
+                    <tr class="tableHeader-level1"><td>1</td><td>Mark Title</td><td>Max</td><td>Wt</td><td>Status</td><td>Scored</td><td>WMark</td><td>Rem</td></tr>
+                    <tr class="tableContent-level1"><td>1</td><td>FAT</td><td>100</td><td>0</td><td>Absent</td><td>0</td><td>0</td><td>-</td></tr>
+                  </tbody></table>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </form>
+      </div>
+    `;
+    renderMarksSummary(document);
+
+    const card = document.getElementById('vh-marks-card') as HTMLElement;
+    expect(card.getAttribute('data-vtop-helper-host')).toBe('true');
+    expect(
+      document.getElementById('vh-insights-style')?.getAttribute('data-vtop-helper-style'),
+    ).toBe('insights');
+    expect(card.querySelector('.vh-card-sub')?.textContent).toBe(
+      '2 courses · average 80% of the marks posted so far',
+    );
+
+    // When ALL courses have w === 0 (unposted internals), display clean fallback subtitle
+    card.remove();
+    document.querySelector('#studentMarkView .tableContent-level1 td:nth-child(4)')!.textContent = '0';
+    renderMarksSummary(document);
+    expect(document.querySelector('#vh-marks-card .vh-card-sub')?.textContent).toBe(
+      '2 courses · no marks posted yet',
+    );
+  });
 });

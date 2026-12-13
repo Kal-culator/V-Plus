@@ -1,9 +1,3 @@
-import '../features/timetable-tools';
-import '../features/insights';
-import '../features/next-class';
-import '../features/command-palette';
-import '../features/dark-mode/avatarFix';
-import '../features/semester-filter';
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { vitapAdapter, type VtopPageKind } from '../adapters/vitap';
@@ -26,15 +20,19 @@ import {
   mountCgpaCalcUi,
   type CgpaCalcMountHandle,
 } from '../features/cgpa-calc';
-import { applyDarkMode } from '../features/dark-mode';
+import { startCommandPalette } from '../features/command-palette';
+import { applyDarkMode, startDarkModeObservers } from '../features/dark-mode';
+import { startAvatarFix } from '../features/dark-mode/avatarFix';
+import { startMarksInsights } from '../features/insights';
 import { mountStandaloneLogout } from '../features/logout';
-import { syncNextClassPill } from '../features/next-class';
+import { startNextClass, syncNextClassPill } from '../features/next-class';
 import { applyPrivacyMode } from '../features/privacy-mode';
 import {
   mountQuickBar,
   type QuickBarMountHandle,
 } from '../features/quick-bar';
-import { autoSelectActiveSemester } from '../features/remember-semester';
+import { syncRememberSemesterOnRoute } from '../features/remember-semester';
+import { startSemesterFilter } from '../features/semester-filter';
 import {
   ensureBaseLayoutFix,
   syncSidePanelClearance,
@@ -43,6 +41,7 @@ import {
   mountTimetableUi,
   type TimetableMountHandle,
 } from '../features/timetable';
+import { startTimetableTools } from '../features/timetable-tools';
 
 type PageMountHandle =
   | TimetableMountHandle
@@ -88,7 +87,9 @@ function getPageAnchorAndSignature(
     return { anchor, signature: `att:${anchor.querySelectorAll('tbody tr').length}` };
   }
   if (page === 'grade-history') {
-    const anchor = doc.querySelector('#studentGradeView .box, #studentGradeView');
+    const anchor = doc.querySelector(
+      '#studentGradeView .box, #studentGradeView, #studentGradeHistory .box, #studentGradeHistory',
+    );
     if (!anchor) {
       return null;
     }
@@ -268,30 +269,39 @@ export default defineContentScript({
         });
     };
 
+    const stopDarkObservers = startDarkModeObservers(document);
+    const stopCommandPalette = startCommandPalette(document);
+    const stopNextClass = startNextClass(document);
+    const stopTimetableTools = startTimetableTools(document);
+    const stopMarksInsights = startMarksInsights(document);
+    const stopAvatarFix = startAvatarFix(document);
+    const stopSemesterFilter = startSemesterFilter(document);
+
     const router = startVtopRouter({
       doc: document,
       adapter: vitapAdapter,
       isOwnNode: (node) =>
-        node instanceof HTMLElement &&
-        (/^VTOP-HELPER-/i.test(node.tagName) ||
-          node.hasAttribute('wxt-shadow-root-document-styles') ||
-          node.dataset.vtopHelperHost === 'true' ||
-          node.dataset.vtopHelperStyle !== undefined ||
-          (node !== document.documentElement &&
-            node
-              .getAttributeNames()
-              .some(
-                (attr) =>
-                  attr.startsWith('data-vtop-privacy-') ||
-                  attr.startsWith('data-vtop-dark-') ||
-                  attr.startsWith('data-vh-') ||
-                  attr === 'data-vtop-helper-clearance',
-              ))),
+        (node.nodeType === Node.COMMENT_NODE && node.nodeValue === 'vh-modal-anchor') ||
+        (node instanceof HTMLElement &&
+          (/^VTOP-HELPER-/i.test(node.tagName) ||
+            node.hasAttribute('wxt-shadow-root-document-styles') ||
+            node.dataset.vtopHelperHost === 'true' ||
+            node.dataset.vtopHelperStyle !== undefined ||
+            (node !== document.documentElement &&
+              node
+                .getAttributeNames()
+                .some(
+                  (attr) =>
+                    attr.startsWith('data-vtop-privacy-') ||
+                    attr.startsWith('data-vtop-dark-') ||
+                    attr.startsWith('data-vh-') ||
+                    attr === 'data-vtop-helper-clearance',
+                )))),
       onRouteChange: (route) => {
         tryAutoStudentLogin(document, {
           enabled: currentSettings.features.autoStudentLogin,
         });
-        void autoSelectActiveSemester(document, {
+        void syncRememberSemesterOnRoute(document, {
           enabled: currentSettings.features.rememberSemester,
         });
         syncNativeOverlays();
@@ -339,6 +349,13 @@ export default defineContentScript({
       window.removeEventListener('resize', handleResize);
       unwatch();
       router.stop();
+      stopSemesterFilter();
+      stopAvatarFix();
+      stopMarksInsights();
+      stopTimetableTools();
+      stopNextClass();
+      stopCommandPalette();
+      stopDarkObservers();
       quickBarHandle?.unmount();
       quickBarHandle = null;
       standaloneLogoutCleanup?.();

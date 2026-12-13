@@ -432,11 +432,19 @@ function bindClickPeekOnce(doc: Document): void {
       } else {
         masked.removeAttribute(PEEKED_ATTR);
       }
+      const ownerRow = masked.closest('tr');
       const ownerEye =
         masked.querySelector(`:scope > [${EYE_ATTR}="true"]`) ??
-        masked.closest('tr')?.querySelector(`[${EYE_ATTR}="true"]`);
+        ownerRow?.querySelector(`[${EYE_ATTR}="true"]`);
       if (ownerEye instanceof HTMLButtonElement) {
-        setEyeButtonState(doc, ownerEye, nextRevealed);
+        let eyeRevealed = nextRevealed;
+        if (ownerRow && ownerEye.closest(`[${MASK_ATTR}="true"]`) === null) {
+          const rowMasks = [...ownerRow.querySelectorAll(`[${MASK_ATTR}="true"]`)];
+          eyeRevealed =
+            rowMasks.length > 0 &&
+            rowMasks.every((cell) => cell.getAttribute(PEEKED_ATTR) === 'true');
+        }
+        setEyeButtonState(doc, ownerEye, eyeRevealed);
       }
       syncMarksToggleAllButton(doc);
     },

@@ -4,6 +4,14 @@ import {
   type VitapSelectorMap,
 } from '../../src/adapters/vitap';
 import { startVtopRouter } from '../../src/core/router';
+import { startCommandPalette } from '../../src/features/command-palette';
+import { startDarkModeObservers } from '../../src/features/dark-mode';
+import { startAvatarFix } from '../../src/features/dark-mode/avatarFix';
+import { startMarksInsights } from '../../src/features/insights';
+import { startNextClass } from '../../src/features/next-class';
+import { startSemesterFilter } from '../../src/features/semester-filter';
+import { startTimetableTools } from '../../src/features/timetable-tools';
+import contentRaw from '../../src/entrypoints/content.ts?raw';
 
 function makeDocument(html: string): Document {
   return new DOMParser().parseFromString(html, 'text/html');
@@ -318,5 +326,53 @@ describe('MutationObserver SPA router', () => {
     expect(evaluations).toBe(1);
 
     router.stop();
+  });
+
+  it('registers explicit start/cleanup lifecycles without leaking timers, listeners, or observers (#19)', () => {
+    vi.useFakeTimers();
+    try {
+      document.body.innerHTML = `<nav id="vtopHeader"></nav><div id="sidePanel"></div>`;
+      const addDocSpy = vi.spyOn(document, 'addEventListener');
+      const remDocSpy = vi.spyOn(document, 'removeEventListener');
+      const addWinSpy = vi.spyOn(window, 'addEventListener');
+      const remWinSpy = vi.spyOn(window, 'removeEventListener');
+      const clearIntSpy = vi.spyOn(window, 'clearInterval');
+
+      const cleanups = [
+        startCommandPalette(document),
+        startNextClass(document),
+        startTimetableTools(document),
+        startMarksInsights(document),
+        startAvatarFix(document),
+        startSemesterFilter(document),
+        startDarkModeObservers(document),
+      ];
+
+      expect(addDocSpy).toHaveBeenCalled();
+      expect(addWinSpy).toHaveBeenCalled();
+
+      for (const stop of cleanups) {
+        stop();
+      }
+
+      // 15s and 60s next-class intervals cleared + listeners removed
+      expect(clearIntSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(remDocSpy).toHaveBeenCalled();
+      expect(remWinSpy).toHaveBeenCalled();
+
+      // Verify content.ts wires every cleanup inside ctx.onInvalidated()
+      expect(contentRaw).toContain('stopNextClass()');
+      expect(contentRaw).toContain('stopCommandPalette()');
+      expect(contentRaw).toContain('stopTimetableTools()');
+      expect(contentRaw).toContain('stopMarksInsights()');
+      expect(contentRaw).toContain('stopAvatarFix()');
+      expect(contentRaw).toContain('stopSemesterFilter()');
+      expect(contentRaw).toContain('stopDarkObservers()');
+
+      vi.restoreAllMocks();
+      document.body.innerHTML = '';
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

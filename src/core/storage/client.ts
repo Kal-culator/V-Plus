@@ -212,10 +212,10 @@ export function isCalendarActiveSemester(
   const y = now.getFullYear();
   const m = now.getMonth();
   if (term.kind === 'FALL') {
-    return y === term.startYear && m >= 6;
+    return y === term.startYear && m >= 6 && m <= 10;
   }
   if (term.kind === 'WINTER') {
-    return y === term.startYear + 1 && m <= 4;
+    return (y === term.startYear && m === 11) || (y === term.startYear + 1 && m <= 4);
   }
   return y === term.startYear + 1 && m >= 4 && m <= 6;
 }
@@ -245,13 +245,20 @@ export function shouldPromoteToActiveLive(
   if (incoming.slots.length === 0) {
     return false;
   }
+  const incomingTerm = parseAcademicTermInfo(incoming.semesterLabel);
+  const existingTerm = parseAcademicTermInfo(existingActive.semesterLabel);
+  if (incomingTerm && existingTerm) {
+    const inScore = incomingTerm.startYear * 10 + incomingTerm.termOrder;
+    const exScore = existingTerm.startYear * 10 + existingTerm.termOrder;
+    if (inScore < exScore) {
+      return false;
+    }
+  }
   const incomingIsCurrent = isCalendarActiveSemester(incoming.semesterLabel, now);
   const existingIsCurrent = isCalendarActiveSemester(existingActive.semesterLabel, now);
   if (incomingIsCurrent !== existingIsCurrent) {
     return incomingIsCurrent;
   }
-  const incomingTerm = parseAcademicTermInfo(incoming.semesterLabel);
-  const existingTerm = parseAcademicTermInfo(existingActive.semesterLabel);
   if (incomingTerm && existingTerm) {
     const inScore = incomingTerm.startYear * 10 + incomingTerm.termOrder;
     const exScore = existingTerm.startYear * 10 + existingTerm.termOrder;

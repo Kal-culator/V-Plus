@@ -46,7 +46,7 @@ describe('Popup and Options UI', () => {
 
     expect(screen.getByRole('heading', { name: 'V+' })).toBeDefined();
     expect(screen.getByRole('button', { name: /Open VTOP/i })).toBeDefined();
-    expect(screen.getByText(/v1\.0\.0/i)).toBeDefined();
+    expect(screen.getByText(/v1\.1/i)).toBeDefined();
     expect(
       screen.getByText(/Unofficial student-built extension • Not affiliated with VIT-AP University/i),
     ).toBeDefined();
@@ -107,7 +107,7 @@ describe('Popup and Options UI', () => {
     });
   });
 
-  it('updates attendance target, 9-pointer mode, and privacy options from OptionsApp', async () => {
+  it('omits removed Target Attendance % input and updates 9-pointer mode and privacy options from OptionsApp', async () => {
     render(<OptionsApp />);
 
     expect(screen.getByRole('heading', { name: 'V+ Settings' })).toBeDefined();
@@ -117,10 +117,10 @@ describe('Popup and Options UI', () => {
     expect(optRepoLink.getAttribute('href')).toBe(
       (pkgMeta as { homepage?: string }).homepage,
     );
-    const targetInput = await screen.findByLabelText(/Target Attendance %/i);
-    fireEvent.input(targetInput, { target: { value: '80' } });
+    expect(screen.queryByLabelText(/Target Attendance %/i)).toBeNull();
+    expect(document.body.textContent).not.toMatch(/target switcher/i);
 
-    const ninePointerToggle = screen.getByLabelText(/9-Pointer Mode/i);
+    const ninePointerToggle = await screen.findByLabelText(/9-Pointer Mode/i);
     fireEvent.click(ninePointerToggle);
 
     const peekToggle = screen.getByLabelText(/Allow click\/hover to peek/i);
@@ -128,7 +128,6 @@ describe('Popup and Options UI', () => {
 
     await waitFor(async () => {
       const settings = await getSettings();
-      expect(settings.attendanceTargetPercent).toBe(80);
       expect(settings.isNinePointer).toBe(true);
       expect(settings.privacyPeek).toBe(true);
     });

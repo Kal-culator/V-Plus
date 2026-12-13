@@ -108,4 +108,58 @@ describe('grade history DOM parser', () => {
     expect(result.data.cgpa).toBe(8.74);
     expect(result.data.gradeCounts.S).toBe(4);
   });
+
+  it('supports bare single-letter grade headers, scopes fallback course table to avoid double-counting (#24), and parses #studentGradeHistory (#23)', () => {
+    const doc = makeDoc(`
+      <div id="studentGradeHistory">
+        <div class="box">
+          <div class="box-header"><h3 class="box-title">CGPA Details</h3></div>
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Credits Registered</th><th>Credits Earned</th><th>CGPA</th>
+                <th>S</th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th><th>F</th><th>N</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>20</td><td>20</td><td>9.5</td><td>1</td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="box">
+          <div class="box-header"><h3 class="box-title">Unrelated Table</h3></div>
+          <table class="table">
+            <tbody>
+              <tr class="tableContent">
+                <td>1</td><td>FAKE999</td><td>Wrong Table Row</td><td>TH</td><td>4.0</td><td>C</td><td>Dec 2026</td><td>Declared</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="box">
+          <div class="box-header"><h3 class="box-title">Effective Grades</h3></div>
+          <table class="table">
+            <thead>
+              <tr><th>Sl.No</th><th>Course Code</th><th>Course Title</th><th>Type</th><th>Credits</th><th>Grade</th><th>Exam Month</th><th>Declared</th></tr>
+            </thead>
+            <tbody>
+              <tr class="tableContent">
+                <td>1</td><td>CSE1001</td><td>Python</td><td>TH</td><td>4.0</td><td>S</td><td>Dec 2026</td><td>Declared</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `);
+
+    const result = parseGradeHistory(doc);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.data.cgpa).toBe(9.5);
+    expect(result.data.gradeCounts.S).toBe(1);
+    expect(result.data.gradeCounts.A).toBe(1);
+    expect(result.data.courses).toHaveLength(1);
+    expect(result.data.courses[0]?.courseCode).toBe('CSE1001');
+  });
 });

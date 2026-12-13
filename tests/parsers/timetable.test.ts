@@ -250,4 +250,49 @@ describe('timetable DOM parser', () => {
       reason: 'invalid-timetable-structure',
     });
   });
+
+  it('zero-pads single-digit hours (#28) and infers semesterId from ClassNbr prefixes (#16)', () => {
+    const html = `
+      <div id="studentTimeTable">
+        <select id="semesterSubId">
+          <option value="">-- Choose Semester --</option>
+          <option value="AP2026275">Winter Semester 2026-27</option>
+        </select>
+        <table class="tt-table">
+          <tbody>
+            <tr>
+              <td><input type="checkbox" checked></td><td>1</td><td>General</td>
+              <td><div>CSE1005 - Software Engineering</div><div>( Theory Only )</div></td>
+              <td>3 0 0 0 3.0</td><td>-</td><td>Regular</td><td>AP2026275000144</td>
+              <td><div>A1 -</div><div>122-CB</div></td>
+              <td><div>FAC1</div></td>
+              <td>-</td><td>-</td><td>-</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <table id="timeTableStyle">
+        <tbody>
+          <tr><td rowspan="2">THEORY</td><td>Start</td><td>8:00</td><td>9:00</td></tr>
+          <tr><td>End</td><td>8:50</td><td>9:50</td></tr>
+          <tr><td rowspan="2">LAB</td><td>Start</td><td>8:00</td><td>9:50</td></tr>
+          <tr><td>End</td><td>8:50</td><td>10:40</td></tr>
+          <tr><td rowspan="2">TUE</td><td>THEORY</td><td>A1-CSE1005-TH-122-CB-ALL</td><td>-</td></tr>
+          <tr><td>LAB</td><td>-</td><td>-</td></tr>
+        </tbody>
+      </table>
+    `;
+
+    const result = parseTimetable(makeDoc(html));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.data.semesterId).toBe('AP2026275');
+    expect(result.data.semesterLabel).toBe('Winter Semester 2026-27');
+    expect(result.data.slots[0]).toMatchObject({
+      courseCode: 'CSE1005',
+      startTime: '08:00',
+      endTime: '08:50',
+    });
+  });
 });

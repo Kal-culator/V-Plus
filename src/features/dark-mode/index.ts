@@ -249,20 +249,26 @@ function isHtmlElement(el: Element, win: Window): el is HTMLElement {
 
 const HOVER_BOUND_ATTR = 'data-vh-sidebar-hover';
 const SIDEBAR_ITEM_SELECTOR = '#sidePanel .btn-group-vertical > *';
+const SNAPSHOT_CANDIDATE_SELECTOR =
+  '#sidePanel .dropdown-menu, #sidePanel .SideBarMenuDropDown, #sidePanel [id*="Flyout" i], #sidePanel .btn-group-vertical > *, #expandedSideBar, .offcanvas, .dropdown-menu, [role="menu"]';
 const HOVER_OPEN_DELAY_MS = 160;
 const HOVER_CLOSE_DELAY_MS = 150;
 const HOVER_COOLDOWN_MS = 700;
 const VERIFY_MS = 450;
 
+const hoverCleanups = new WeakMap<Document, () => void>();
+const modalObserverCleanups = new WeakMap<Document, () => void>();
+
 /**
- * Opens sidebar items on hover with a leave grace period and skips items whose
- * inline .dropdown-menu / .SideBarMenuDropDown is already revealed by CSS :hover.
+ * Opens sidebar dropdown items on hover with a leave grace period while skipping direct
+ * navigation links, full-DOM `*` scans, and items already shown via CSS :hover.
  */
 function bindSidebarHover(doc: Document): void {
   const root = doc.documentElement;
   if (root.hasAttribute(HOVER_BOUND_ATTR)) {
     return;
   }
+  hoverCleanups.get(doc)?.();
 
   const win = doc.defaultView;
   if (!win || typeof win.matchMedia !== 'function' || !win.matchMedia('(hover: hover)').matches) {
@@ -274,11 +280,22 @@ function bindSidebarHover(doc: Document): void {
   const panels = new WeakMap<HTMLElement, Element>();
   const panelToItem = new WeakMap<Element, HTMLElement>();
   const closeTimers = new WeakMap<HTMLElement, number>();
+  const activeCloseTimerIds = new Set<number>();
+  const pendingTimers = new Set<number>();
   const hoverOpened = new WeakSet<HTMLElement>();
   const clickPinned = new WeakSet<HTMLElement>();
   let openItem: HTMLElement | null = null;
   let timer: number | undefined;
   let busyUntil = 0;
+
+  const scheduleTimer = (fn: () => void, ms: number): number => {
+    const id = win.setTimeout(() => {
+      pendingTimers.delete(id);
+      fn();
+    }, ms);
+    pendingTimers.add(id);
+    return id;
+  };
 
   const debug = (...args: unknown[]): void => {
     try {
@@ -337,14 +354,44 @@ function bindSidebarHover(doc: Document): void {
     return trigger instanceof HTMLElement ? trigger : item;
   };
 
+  const isDirectNavLink = (item: HTMLElement, trigger: HTMLElement): boolean => {
+    if (item.hasAttribute('data-url') || trigger.hasAttribute('data-url')) {
+      return true;
+    }
+    if (trigger.tagName === 'A') {
+      const hasPopup =
+        trigger.hasAttribute('data-bs-toggle') ||
+        trigger.getAttribute('aria-haspopup') === 'true' ||
+        trigger.classList.contains('dropdown-toggle');
+      if (!hasPopup && !trigger.classList.contains('SideBarMenuBtn')) {
+        return true;
+      }
+    }
+    const hasDropdownCapability =
+      findInlineMenu(item) !== null ||
+      trigger.hasAttribute('data-bs-toggle') ||
+      trigger.hasAttribute('aria-haspopup') ||
+      trigger.classList.contains('SideBarMenuBtn') ||
+      trigger.classList.contains('dropdown-toggle') ||
+      trigger.tagName === 'BUTTON' ||
+      trigger.classList.contains('btn');
+    return !hasDropdownCapability;
+  };
+
   const snapshot = (): Snapshot => {
     const map: Snapshot = new Map();
     if (!doc.body) {
       return map;
     }
+    const core = doc.getElementById('core-container');
     const palette = doc.getElementById('vh-palette');
-    for (const el of doc.body.querySelectorAll<HTMLElement>('*')) {
-      if (el.offsetWidth > 0 && el.offsetHeight > 0 && !(palette && palette.contains(el))) {
+    for (const el of doc.body.querySelectorAll<HTMLElement>(SNAPSHOT_CANDIDATE_SELECTOR)) {
+      if (
+        el.offsetWidth > 0 &&
+        el.offsetHeight > 0 &&
+        !(core && core.contains(el)) &&
+        !(palette && palette.contains(el))
+      ) {
         map.set(el, el.offsetWidth * el.offsetHeight);
       }
     }
@@ -402,6 +449,7 @@ function bindSidebarHover(doc: Document): void {
     const existing = closeTimers.get(item);
     if (existing !== undefined) {
       win.clearTimeout(existing);
+      activeCloseTimerIds.delete(existing);
       closeTimers.delete(item);
     }
   };
@@ -420,6 +468,7 @@ function bindSidebarHover(doc: Document): void {
     }
     cancelCloseTimer(item);
     const tid = win.setTimeout(() => {
+      activeCloseTimerIds.delete(tid);
       closeTimers.delete(item);
       if (
         !item.isConnected ||
@@ -437,6 +486,7 @@ function bindSidebarHover(doc: Document): void {
         clickTrigger(item).click();
       }
     }, HOVER_CLOSE_DELAY_MS);
+    activeCloseTimerIds.add(tid);
     closeTimers.set(item, tid);
   };
 
@@ -476,7 +526,7 @@ function bindSidebarHover(doc: Document): void {
     if (inlineMenu) {
       clampSidebarFlyout(inlineMenu);
     }
-    win.setTimeout(() => {
+    scheduleTimer(() => {
       if (!item.isConnected) {
         return;
       }
@@ -494,60 +544,54 @@ function bindSidebarHover(doc: Document): void {
     }
   };
 
-  win.addEventListener('resize', clampAllVisibleFlyouts);
-
-  doc.addEventListener('focusin', (event) => {
+  const onFocusIn = (event: FocusEvent) => {
     const item = itemFrom(event.target);
     if (item) {
       clampItemMenuSoon(item);
     }
-  });
+  };
 
   // Real (trusted) clicks: update pinned state and learn the item's menu element.
-  doc.addEventListener(
-    'click',
-    (event) => {
-      const targetEl = event.target as Element | null;
-      const item = itemFrom(targetEl);
-      if (item && !targetEl?.closest('.dropdown-menu, .SideBarMenuDropDown')) {
-        win.setTimeout(() => clampItemMenuSoon(item), 30);
+  const onDocClick = (event: MouseEvent) => {
+    const targetEl = event.target as Element | null;
+    const item = itemFrom(targetEl);
+    if (item && !targetEl?.closest('.dropdown-menu, .SideBarMenuDropDown')) {
+      scheduleTimer(() => clampItemMenuSoon(item), 30);
+    }
+    if (!event.isTrusted) {
+      return;
+    }
+    if (item && targetEl?.closest('.dropdown-menu, .SideBarMenuDropDown')) {
+      cancelCloseTimer(item);
+      hoverOpened.delete(item);
+      clickPinned.delete(item);
+      if (openItem === item) {
+        openItem = null;
       }
-      if (!event.isTrusted) {
-        return;
-      }
-      if (item && targetEl?.closest('.dropdown-menu, .SideBarMenuDropDown')) {
-        cancelCloseTimer(item);
-        hoverOpened.delete(item);
+      return;
+    }
+    if (item) {
+      cancelCloseTimer(item);
+      hoverOpened.delete(item);
+      if (clickPinned.has(item)) {
         clickPinned.delete(item);
-        if (openItem === item) {
-          openItem = null;
-        }
-        return;
+      } else {
+        clickPinned.add(item);
       }
-      if (item) {
-        cancelCloseTimer(item);
-        hoverOpened.delete(item);
-        if (clickPinned.has(item)) {
-          clickPinned.delete(item);
-        } else {
-          clickPinned.add(item);
-        }
-      }
-      openItem = item ? (item === openItem ? null : item) : null;
-      busyUntil = win.performance.now() + 250;
-      if (item) {
-        const before = snapshot();
-        win.setTimeout(() => {
-          const cand = biggestChange(before, snapshot());
-          registerPanel(item, cand);
-          debug('learned from click', !!cand);
-        }, VERIFY_MS);
-      }
-    },
-    true,
-  );
+    }
+    openItem = item ? (item === openItem ? null : item) : null;
+    busyUntil = win.performance.now() + 250;
+    if (item) {
+      const before = snapshot();
+      scheduleTimer(() => {
+        const cand = biggestChange(before, snapshot());
+        registerPanel(item, cand);
+        debug('learned from click', !!cand);
+      }, VERIFY_MS);
+    }
+  };
 
-  doc.addEventListener('mouseover', (event) => {
+  const onMouseOver = (event: MouseEvent) => {
     const panelOwner = trackedItemFromPanel(event.target);
     if (panelOwner) {
       cancelCloseTimer(panelOwner);
@@ -559,11 +603,18 @@ function bindSidebarHover(doc: Document): void {
     }
     cancelCloseTimer(item);
     clampItemMenuSoon(item);
-    if (itemFrom((event as MouseEvent).relatedTarget) === item) {
+    if (itemFrom(event.relatedTarget) === item) {
       return;
     }
-    win.clearTimeout(timer);
-    timer = win.setTimeout(() => {
+    const trigger = clickTrigger(item);
+    if (isDirectNavLink(item, trigger)) {
+      return;
+    }
+    if (timer !== undefined) {
+      win.clearTimeout(timer);
+      pendingTimers.delete(timer);
+    }
+    timer = scheduleTimer(() => {
       if (!item.isConnected || !isPointerOverItemOrPanel(item)) {
         return;
       }
@@ -578,11 +629,11 @@ function bindSidebarHover(doc: Document): void {
       hoverOpened.add(item);
       const before = snapshot();
       debug('hover-click');
-      clickTrigger(item).click();
+      trigger.click();
       const syncCand = biggestChange(before, snapshot());
       registerPanel(item, syncCand);
       clampSidebarFlyout(syncCand);
-      win.setTimeout(() => {
+      scheduleTimer(() => {
         const cand = biggestChange(before, snapshot());
         registerPanel(item, cand);
         clampSidebarFlyout(cand);
@@ -591,14 +642,14 @@ function bindSidebarHover(doc: Document): void {
         if (closedIt && item.isConnected && isPointerOverItemOrPanel(item)) {
           busyUntil = win.performance.now() + HOVER_COOLDOWN_MS;
           openItem = item;
-          clickTrigger(item).click();
+          trigger.click();
         }
       }, VERIFY_MS);
     }, HOVER_OPEN_DELAY_MS);
-  });
+  };
 
-  doc.addEventListener('mouseout', (event) => {
-    const related = (event as MouseEvent).relatedTarget as Node | null;
+  const onMouseOut = (event: MouseEvent) => {
+    const related = event.relatedTarget as Node | null;
     const item = trackedItemFromPanel(event.target) ?? itemFrom(event.target);
     if (!item) {
       return;
@@ -610,10 +661,38 @@ function bindSidebarHover(doc: Document): void {
     ) {
       return;
     }
-    if (itemFrom(event.target) === item) {
+    if (itemFrom(event.target) === item && timer !== undefined) {
       win.clearTimeout(timer);
+      pendingTimers.delete(timer);
     }
     scheduleHoverClose(item);
+  };
+
+  win.addEventListener('resize', clampAllVisibleFlyouts);
+  doc.addEventListener('focusin', onFocusIn);
+  doc.addEventListener('click', onDocClick, true);
+  doc.addEventListener('mouseover', onMouseOver);
+  doc.addEventListener('mouseout', onMouseOut);
+
+  hoverCleanups.set(doc, () => {
+    win.removeEventListener('resize', clampAllVisibleFlyouts);
+    doc.removeEventListener('focusin', onFocusIn);
+    doc.removeEventListener('click', onDocClick, true);
+    doc.removeEventListener('mouseover', onMouseOver);
+    doc.removeEventListener('mouseout', onMouseOut);
+    if (timer !== undefined) {
+      win.clearTimeout(timer);
+    }
+    for (const id of pendingTimers) {
+      win.clearTimeout(id);
+    }
+    pendingTimers.clear();
+    for (const id of activeCloseTimerIds) {
+      win.clearTimeout(id);
+    }
+    activeCloseTimerIds.clear();
+    root.removeAttribute(HOVER_BOUND_ATTR);
+    hoverCleanups.delete(doc);
   });
 }
 
@@ -742,11 +821,16 @@ const OUTING_SURFACE_ATTR = 'data-vh-outing-surface';
 const WEEKEND_TABLE_ATTR = 'data-vh-weekend-table';
 const WEEKEND_SHELL_ATTR = 'data-vh-weekend-shell';
 
-function findWeekendOutingTable(
-  root: HTMLElement,
-  containerText: string,
-): HTMLElement | null {
-  const isWeekendPage = /weekend\s+outing/i.test(containerText);
+export function findWeekendOutingTable(root: HTMLElement): HTMLElement | null {
+  let isWeekendPage = false;
+  for (const heading of root.querySelectorAll(
+    'h1, h2, h3, h4, .box-title, .box-header, .card-title, .card-header',
+  )) {
+    if (/weekend\s+outing/i.test(heading.textContent ?? '')) {
+      isWeekendPage = true;
+      break;
+    }
+  }
   for (const table of root.querySelectorAll('table')) {
     if (
       !(table instanceof HTMLElement) ||
@@ -785,7 +869,6 @@ function syncOutingDomAttributes(doc: Document): void {
     if (!(root instanceof HTMLElement)) {
       continue;
     }
-    const rootText = root.textContent ?? '';
 
     const leaveWraps = root.classList.contains('ls-wrap')
       ? [root]
@@ -800,7 +883,7 @@ function syncOutingDomAttributes(doc: Document): void {
       }
     }
 
-    const weekendTable = findWeekendOutingTable(root, rootText);
+    const weekendTable = findWeekendOutingTable(root);
     if (weekendTable) {
       activeTables.add(weekendTable);
       activeSurfaces.add(root);
@@ -859,6 +942,7 @@ function syncOutingDomAttributes(doc: Document): void {
 
 const HOISTED_MODAL_ATTR = 'data-vh-hoisted-modal';
 const MODAL_OBSERVER_ATTR = 'data-vh-modal-observer';
+const hoistedModalAnchors = new WeakMap<HTMLElement, Comment>();
 
 function isModalShown(modal: HTMLElement): boolean {
   if (modal.classList.contains('show')) {
@@ -868,17 +952,33 @@ function isModalShown(modal: HTMLElement): boolean {
   return inlineDisplay !== '' && inlineDisplay !== 'none';
 }
 
+function removeHoistedModal(modal: HTMLElement): void {
+  const anchor = hoistedModalAnchors.get(modal);
+  if (anchor && anchor.isConnected) {
+    anchor.parentNode?.removeChild(anchor);
+  }
+  hoistedModalAnchors.delete(modal);
+  modal.remove();
+}
+
 /**
  * Hoist open Bootstrap modals nested inside #page-wrapper / .card directly under
  * document.body so parent stacking contexts never trap them below .modal-backdrop.
+ * Keeps closed hoisted modals on the same page for re-opening and removes them when
+ * their source view is replaced or duplicated.
  */
 function syncShownModals(doc: Document): void {
   if (!doc.body) {
     return;
   }
   for (const hoisted of doc.querySelectorAll(`[${HOISTED_MODAL_ATTR}="true"]`)) {
-    if (hoisted instanceof HTMLElement && !isModalShown(hoisted) && !doc.body.contains(hoisted)) {
-      hoisted.remove();
+    if (!(hoisted instanceof HTMLElement)) {
+      continue;
+    }
+    const anchor = hoistedModalAnchors.get(hoisted);
+    const originGone = anchor ? !anchor.isConnected : !doc.body.contains(hoisted);
+    if (!isModalShown(hoisted) && originGone) {
+      removeHoistedModal(hoisted);
     }
   }
   const nestedModals = doc.querySelectorAll(
@@ -895,9 +995,15 @@ function syncShownModals(doc: Document): void {
     if (modal.id) {
       for (const existing of doc.querySelectorAll(`body > [${HOISTED_MODAL_ATTR}="true"]`)) {
         if (existing instanceof HTMLElement && existing !== modal && existing.id === modal.id) {
-          existing.remove();
+          removeHoistedModal(existing);
         }
       }
+    }
+    const originParent = modal.parentElement;
+    if (originParent) {
+      const anchor = doc.createComment('vh-modal-anchor');
+      originParent.replaceChild(anchor, modal);
+      hoistedModalAnchors.set(modal, anchor);
     }
     modal.setAttribute(HOISTED_MODAL_ATTR, 'true');
     doc.body.appendChild(modal);
@@ -909,11 +1015,16 @@ function bindModalObserver(doc: Document): void {
   if (root.hasAttribute(MODAL_OBSERVER_ATTR) || !doc.body || typeof MutationObserver === 'undefined') {
     return;
   }
+  modalObserverCleanups.get(doc)?.();
   root.setAttribute(MODAL_OBSERVER_ATTR, 'true');
   const observer = new MutationObserver((records) => {
+    const hasHoisted = doc.querySelector(`[${HOISTED_MODAL_ATTR}="true"]`) !== null;
     const shouldSync = records.some((record) => {
       const target = record.target;
       if (target instanceof HTMLElement && target.classList.contains('modal')) {
+        return true;
+      }
+      if (hasHoisted && record.removedNodes.length > 0) {
         return true;
       }
       for (const added of record.addedNodes) {
@@ -936,6 +1047,39 @@ function bindModalObserver(doc: Document): void {
     attributes: true,
     attributeFilter: ['class', 'style'],
   });
+  modalObserverCleanups.set(doc, () => {
+    observer.disconnect();
+    root.removeAttribute(MODAL_OBSERVER_ATTR);
+    modalObserverCleanups.delete(doc);
+  });
+}
+
+/** Stop and disconnect sidebar hover & modal observers/listeners on a Document. */
+export function stopDarkModeObservers(
+  doc: Document | undefined = typeof document !== 'undefined' ? document : undefined,
+): void {
+  if (!doc) {
+    return;
+  }
+  hoverCleanups.get(doc)?.();
+  modalObserverCleanups.get(doc)?.();
+}
+
+/**
+ * Start dark-mode/chrome interactive observers (sidebar hover + modal hoisting)
+ * and return an explicit cleanup callback for content-script invalidation.
+ */
+export function startDarkModeObservers(
+  doc: Document | undefined = typeof document !== 'undefined' ? document : undefined,
+): () => void {
+  if (!doc) {
+    return () => {};
+  }
+  bindSidebarHover(doc);
+  bindModalObserver(doc);
+  return () => {
+    stopDarkModeObservers(doc);
+  };
 }
 
 export function clearDarkModeDomAttributes(doc: Document): void {

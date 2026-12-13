@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { ContentScriptContext } from 'wxt/utils/content-script-context';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { getCachedTimetable, getSettings } from '../../src/core/storage/client';
 import {
@@ -14,6 +14,10 @@ import {
   mountTimetableUi,
   setNativeTimetableVisibility,
 } from '../../src/features/timetable';
+import {
+  exportTimetableIcs,
+  validateUntilDate,
+} from '../../src/features/timetable-tools';
 import { parseTimetable } from '../../src/parsers/timetable';
 import timetableHtml from '../fixtures/timetable.html?raw';
 
@@ -344,5 +348,97 @@ describe('Redesigned Timetable Shadow DOM UI', () => {
       />,
     );
     expect(root.dataset.theme).toBe('dark');
+  });
+
+  it('cleans up free gaps on filtered/empty columns (#3), enforces [start, end) live boundary (#20), ticks live clock (#5), and validates active-view .ics export (#4, #30)', async () => {
+    const doc = makeTimetableDoc();
+    const parsed = parseTimetable(doc);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    // #20: At exact endTime 09:50 of 09:00-09:50 STS2011 block, STS2011 is NO longer Live while L3+L4 (09:50-11:30) IS Live
+    const exactBoundary = new Date(2026, 11, 8, 9, 50, 0); // Tue Dec 8, 09:50
+    const { container, unmount } = render(
+      <TimetableGrid
+        doc={doc}
+        data={parsed.data}
+        settings={DEFAULT_SETTINGS}
+        now={exactBoundary}
+      />,
+    );
+
+    const stsBlock = container.querySelector('[data-slot-id="TUE-A1-09:00"]') as HTMLElement;
+    const labBlock = container.querySelector('[data-slot-id="TUE-L3+L4-09:50"]') as HTMLElement;
+    expect(stsBlock.getAttribute('data-active-slot')).toBeNull();
+    expect(labBlock.getAttribute('data-active-slot')).toBe('true');
+
+    // #3: Find free gaps renders between L3+L4 (ends 11:30) and A2 (starts 15:00) on TUE,
+    // and disappears cleanly when filtering to Lab (leaving only 1 slot on TUE)
+    const gapBtn = container.querySelector('[data-vh-tt-tool="gaps"]') as HTMLButtonElement;
+    expect(gapBtn).not.toBeNull();
+    fireEvent.click(gapBtn);
+    expect(gapBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelectorAll('.vh-gap').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lab' }));
+    expect(container.querySelectorAll('.vh-gap')).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
+    expect(container.querySelectorAll('.vh-gap').length).toBeGreaterThan(0);
+    unmount();
+
+    // #30: Date validation rejects calendar rollovers & pre-DTSTART dates
+    expect(validateUntilDate('2026-99-99', '20261208').ok).toBe(false);
+    expect(validateUntilDate('2026-02-30', '20261208').ok).toBe(false);
+    expect(validateUntilDate('2026-12-01', '20261208').ok).toBe(false);
+    expect(validateUntilDate('2027-04-30', '20261208')).toEqual({
+      ok: true,
+      ymd: '20270430',
+    });
+
+    // #4: Export .ics exports active-view slots (not stale cache) and tags toast as own host
+    await cacheParsedTimetable({ ...parsed.data, semesterLabel: 'Cached Stale Sem', slots: [] });
+    let capturedBlob: Blob | null = null;
+    const createUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockImplementation((blob: Blob | MediaSource) => {
+        capturedBlob = blob as Blob;
+        return 'blob:mock-ics';
+      });
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+
+    const exported = await exportTimetableIcs({
+      slots: parsed.data.slots,
+      doc,
+      now: exactBoundary,
+      promptFn: () => '2027-04-30',
+    });
+    expect(exported).toBe(true);
+    expect(capturedBlob).not.toBeNull();
+    const toast = doc.querySelector('[data-vh-toast="true"]') as HTMLElement;
+    expect(toast).not.toBeNull();
+    expect(toast.getAttribute('data-vtop-helper-host')).toBe('true');
+    toast.remove();
+    createUrlSpy.mockRestore();
+    revokeSpy.mockRestore();
+    anchorClickSpy.mockRestore();
+
+    // #5: Omitting now prop activates 30s live clock ticker and cleans up on unmount
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 8, 9, 15, 0));
+      const { getByTestId, unmount: unmountLive } = render(
+        <TimetableGrid doc={doc} data={parsed.data} settings={DEFAULT_SETTINGS} />,
+      );
+      expect(getByTestId('tt-now-pill').textContent).toBe('09:15');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(getByTestId('tt-now-pill').textContent).toBe('09:16');
+      unmountLive();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

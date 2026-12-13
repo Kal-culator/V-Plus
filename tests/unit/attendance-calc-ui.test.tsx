@@ -234,7 +234,7 @@ describe('Attendance Calculator Shadow DOM UI', () => {
           slot: 'D2+TD2',
           attended: 4,
           total: 8,
-          attendedPercent: 50,
+          reportedPercent: 50,
           defaultSessionWeight: 1 as const,
         },
         baseData.courses.find((c) => c.courseCode === 'CSE2007')!, // 2/4 = 50%
@@ -289,5 +289,33 @@ describe('Attendance Calculator Shadow DOM UI', () => {
 
     rerender(<AttendanceCalcPanel data={unorderedData} settings={DEFAULT_SETTINGS} />);
     expect(root.dataset.theme).toBe('dark');
+  });
+
+  it('renders 0/0 ("No classes yet") courses with neutral styling and excludes them from Below 75%', () => {
+    const data = loadParsedAttendance();
+    const zeroCourse = data.courses.find((c) => c.total === 0)!;
+    const shortageCourse = data.courses.find(
+      (c) => c.total > 0 && (c.attended / c.total) * 100 < 75,
+    )!;
+    render(<AttendanceCalcPanel data={data} settings={DEFAULT_SETTINGS} />);
+
+    // 0/0 course renders neutral ring and badge
+    const zeroRow = screen.getByTestId(`att-row-${zeroCourse.id}`);
+    const ring = zeroRow.querySelector('svg circle.vh-ring-progress') as SVGCircleElement;
+    expect(ring.classList.contains('is-neutral')).toBe(true);
+    expect(ring.classList.contains('is-shortage')).toBe(false);
+    expect(ring.classList.contains('is-safe')).toBe(false);
+
+    const badge = within(zeroRow).getByText('No classes yet');
+    expect(badge.classList.contains('status-neutral')).toBe(true);
+    expect(badge.classList.contains('status-shortage')).toBe(false);
+
+    // 0/0 course MUST NOT be counted in Below 75%
+    const belowBtn = screen.getByRole('button', { name: /Below 75%/i });
+    expect(belowBtn.textContent).toContain('(1)');
+
+    fireEvent.click(belowBtn);
+    expect(screen.queryByTestId(`att-row-${zeroCourse.id}`)).toBeNull();
+    expect(screen.getByTestId(`att-row-${shortageCourse.id}`)).toBeTruthy();
   });
 });

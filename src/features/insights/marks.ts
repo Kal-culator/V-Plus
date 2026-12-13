@@ -21,7 +21,7 @@ const EXAM_RE = /\bFAT\b|final assessment|term.?end/i;
 const tone = (pct: number): string =>
   pct >= 80 ? 'var(--vh-good)' : pct >= 60 ? 'var(--vh-warn)' : 'var(--vh-bad)';
 
-const boundPrivacyDocs = new WeakSet<Document>();
+const boundPrivacyDocs = new Map<Document, () => void>();
 
 function makeEl<K extends keyof HTMLElementTagNameMap>(
   doc: Document,
@@ -209,9 +209,12 @@ function bindPrivacySync(doc: Document): void {
   if (boundPrivacyDocs.has(doc)) {
     return;
   }
-  boundPrivacyDocs.add(doc);
-  doc.addEventListener('vtop-helper:privacy-updated', () => {
+  const onPrivacyUpdated = () => {
     syncMarksSummaryPrivacy(doc);
+  };
+  doc.addEventListener('vtop-helper:privacy-updated', onPrivacyUpdated);
+  boundPrivacyDocs.set(doc, () => {
+    doc.removeEventListener('vtop-helper:privacy-updated', onPrivacyUpdated);
   });
 }
 
@@ -308,21 +311,33 @@ function courseEl(c: MCourse, doc: Document): HTMLDetailsElement {
 
 function build(courses: MCourse[], doc: Document): HTMLElement {
   const card = makeEl(doc, 'section', 'vh-card');
-  const pcts = courses.map((c) => {
+  const postedPcts: number[] = [];
+  for (const c of courses) {
     const inn = c.comps.filter((x) => !EXAM_RE.test(x.title));
     const w = inn.reduce((n, x) => n + x.weight, 0);
-    return w ? (inn.reduce((n, x) => n + x.wmark, 0) / w) * 100 : 0;
-  });
-  const avg = pcts.reduce((n, p) => n + p, 0) / pcts.length;
+    if (w > 0) {
+      postedPcts.push((inn.reduce((n, x) => n + x.wmark, 0) / w) * 100);
+    }
+  }
+  const hasPosted = postedPcts.length > 0;
+  const avg = hasPosted
+    ? postedPcts.reduce((n, p) => n + p, 0) / postedPcts.length
+    : 0;
 
   const head = makeEl(doc, 'div', 'vh-card-head');
   const left = makeEl(doc, 'div');
-  const subReal = `${courses.length} courses · average ${fmt(avg)}% of the marks posted so far`;
-  const subMasked = `${courses.length} courses · average •••• of the marks posted so far`;
-  left.append(
-    makeEl(doc, 'h3', 'vh-card-title', 'Marks summary'),
-    markMaskAttrs(makeEl(doc, 'div', 'vh-card-sub', subReal), subReal, subMasked),
-  );
+  const subReal = hasPosted
+    ? `${courses.length} courses · average ${fmt(avg)}% of the marks posted so far`
+    : `${courses.length} courses · no marks posted yet`;
+  const subEl = makeEl(doc, 'div', 'vh-card-sub', subReal);
+  if (hasPosted) {
+    markMaskAttrs(
+      subEl,
+      subReal,
+      `${courses.length} courses · average •••• of the marks posted so far`,
+    );
+  }
+  left.append(makeEl(doc, 'h3', 'vh-card-title', 'Marks summary'), subEl);
   const toggle = makeEl(doc, 'button', 'vh-chip', 'Expand all');
   toggle.type = 'button';
   const chips = makeEl(doc, 'div', 'vh-chips');
@@ -366,6 +381,7 @@ export function renderMarksSummary(doc: Document = document): void {
   existing?.remove();
   const card = build(parsed.courses, doc);
   card.id = 'vh-marks-card';
+  card.dataset.vtopHelperHost = 'true';
   card.dataset.sig = sig;
   parsed.outer.parentElement?.insertBefore(card, parsed.outer);
   if (existingToolbar) {
@@ -374,4 +390,22 @@ export function renderMarksSummary(doc: Document = document): void {
   syncMarksSummaryPrivacy(doc);
 }
 
-runWhenReady(() => renderMarksSummary(document));
+/**
+ * Start automatic Marks Summary card mounting on AJAX updates and return a cleanup callback.
+ */
+export function startMarksInsights(
+  doc: Document | undefined = typeof document !== 'undefined' ? document : undefined,
+): () => void {
+  if (!doc) {
+    return () => {};
+  }
+  const stopWatcher = runWhenReady(() => renderMarksSummary(doc), doc);
+  return () => {
+    stopWatcher();
+    const stopPrivacy = boundPrivacyDocs.get(doc);
+    if (stopPrivacy) {
+      stopPrivacy();
+      boundPrivacyDocs.delete(doc);
+    }
+  };
+}

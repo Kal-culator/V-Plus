@@ -1,4 +1,4 @@
-import { getActiveLiveTimetable, getSettings } from '../../core/storage/client';
+import { getActiveLiveTimetable } from '../../core/storage/client';
 import type { CachedTimetable } from '../../core/storage/schema';
 
 export type TargetSemesterPage = 'attendance' | 'course-page';
@@ -33,8 +33,6 @@ const KEY = 'vh:lastSemester';
 const visitStateByDoc = new WeakMap<Document, SemesterVisitState>();
 const boundSelects = new WeakSet<HTMLSelectElement>();
 const handled = new WeakSet<HTMLSelectElement>();
-const AUTO_COOLDOWN_MS = 15000;
-let lastAuto = 0;
 
 function getVisitState(doc: Document): SemesterVisitState {
   let state = visitStateByDoc.get(doc);
@@ -320,12 +318,16 @@ function isSemesterSelect(s: HTMLSelectElement): boolean {
   return [...s.options].filter((o) => /semester/i.test(o.text)).length >= 3;
 }
 
-function bindGenericRememberSelect(select: HTMLSelectElement): void {
+export function bindGenericRememberSelect(select: HTMLSelectElement): boolean {
   if (handled.has(select) || !isSemesterSelect(select)) {
-    return;
+    return false;
   }
   handled.add(select);
+  let synthetic = false;
   select.addEventListener('change', () => {
+    if (synthetic) {
+      return;
+    }
     const text = select.selectedOptions[0]?.text.trim();
     if (select.value && text) {
       saveLabel(text);
@@ -333,55 +335,39 @@ function bindGenericRememberSelect(select: HTMLSelectElement): void {
   });
   const saved = loadSavedLabel();
   if (!saved || select.value) {
-    return;
+    return false;
   }
   const match = [...select.options].find((o) => !o.hidden && o.text.trim() === saved);
-  if (match && Date.now() - lastAuto > AUTO_COOLDOWN_MS) {
-    lastAuto = Date.now();
+  if (match) {
+    match.selected = true;
     select.value = match.value;
-    select.dispatchEvent(new Event('change', { bubbles: true }));
+    synthetic = true;
+    try {
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    } finally {
+      synthetic = false;
+    }
+    return true;
   }
+  return false;
 }
 
-let timer: number | undefined;
-let started = false;
-async function run(): Promise<void> {
-  let rememberEnabled = true;
-  try {
-    rememberEnabled = (await getSettings()).features.rememberSemester;
-  } catch {
-    rememberEnabled = true;
-  }
-  if (!rememberEnabled) {
+/**
+ * Sync Attendance/Course Page active semester auto-selection and generic remembered
+ * semester selects on route changes without spawning background MutationObservers.
+ */
+export async function syncRememberSemesterOnRoute(
+  doc: Document,
+  options: { enabled?: boolean } = {},
+): Promise<void> {
+  if (options.enabled === false) {
     return;
   }
-  if (detectAutoSemesterPage(document) !== null) {
-    void autoSelectActiveSemester(document, { enabled: true });
+  if (detectAutoSemesterPage(doc) !== null) {
+    await autoSelectActiveSemester(doc, { enabled: true });
     return;
   }
-  for (const s of document.querySelectorAll('select')) {
+  for (const s of doc.querySelectorAll('select')) {
     bindGenericRememberSelect(s);
-  }
-}
-
-function schedule(): void {
-  window.clearTimeout(timer);
-  timer = window.setTimeout(() => void run(), 150);
-}
-
-function start(): void {
-  if (started || !document.body) {
-    return;
-  }
-  started = true;
-  schedule();
-  new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
-}
-
-if (typeof document !== 'undefined') {
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start, { once: true });
-  } else {
-    start();
   }
 }

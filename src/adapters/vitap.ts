@@ -74,8 +74,9 @@ export const VITAP_SELECTORS: VitapSelectorMap = {
     attendance: '#viewStudentAttendance',
     marks: '#studentMarkView',
     'grade-history': '#studentGradeView, #studentGradeHistory',
-    'outing-weekend': null, // TODO(tests/fixtures/outing-weekend.html): weekend outing view marker
-    'outing-general': null, // TODO(tests/fixtures/outing-general.html): general outing view marker
+    'outing-weekend':
+      '[data-vh-weekend-table="true"], form[action*="WeekendOuting" i], #weekendOutingForm',
+    'outing-general': '.ls-wrap, #tab-out, #panel-out',
   },
   privacySensitiveSelectors: {
     marks: [
@@ -85,14 +86,21 @@ export const VITAP_SELECTORS: VitapSelectorMap = {
     grades: [
       '#studentGradeView .col-md-12:nth-of-type(2) tr.tableContent:not([id^="detailsView_"]) > td:nth-child(6)',
       '#studentGradeView .tableContent-level1 > td:nth-child(5)',
+      '#studentGradeHistory .col-md-12:nth-of-type(2) tr.tableContent:not([id^="detailsView_"]) > td:nth-child(6)',
+      '#studentGradeHistory .tableContent-level1 > td:nth-child(5)',
     ],
-    cgpa: ['#studentGradeView .box table.table tbody tr td'],
+    cgpa: [
+      '#studentGradeView .box table.table tbody tr td',
+      '#studentGradeHistory .box table.table tbody tr td',
+    ],
     identity: [
       '#navbarDropdown .navbar-text',
       '.navbar-nav .navbar-text',
       'img[src*="/vtop/users/image/"]',
       '#studentGradeView .col-md-12:nth-of-type(1) tr.tableContent > td:nth-child(1)',
       '#studentGradeView .col-md-12:nth-of-type(1) tr.tableContent > td:nth-child(2)',
+      '#studentGradeHistory .col-md-12:nth-of-type(1) tr.tableContent > td:nth-child(1)',
+      '#studentGradeHistory .col-md-12:nth-of-type(1) tr.tableContent > td:nth-child(2)',
     ],
   },
 };

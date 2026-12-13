@@ -4,7 +4,15 @@ import { createVitapAdapter, vitapAdapter, type VitapSelectorMap } from '../../s
 import { startVtopRouter } from '../../src/core/router';
 import { DEFAULT_SETTINGS } from '../../src/core/storage/schema';
 import { mountCgpaCalcUi } from '../../src/features/cgpa-calc';
-import { applyDarkMode } from '../../src/features/dark-mode';
+import {
+  applyDarkMode,
+  findWeekendOutingTable,
+  startDarkModeObservers,
+  stopDarkModeObservers,
+} from '../../src/features/dark-mode';
+import { tagAvatar } from '../../src/features/dark-mode/avatarFix';
+import { applyEarlyDarkMode } from '../../src/features/dark-mode/early';
+import earlyEntryRaw from '../../src/entrypoints/early.content.ts?raw';
 import {
   ensureBaseLayoutFix,
   syncSidePanelClearance,
@@ -291,8 +299,20 @@ describe('dark mode foundation', () => {
       expect(coreContainer.style.getPropertyValue('padding-left')).toBe('');
       expect(coreContainer.hasAttribute('data-vtop-helper-clearance')).toBe(false);
 
-      // Even if #core-container's box edge is 56px, if an inner #b5-pagewrapper / .dataTables_wrapper starts at 20px (e.g. negative margin under #sidePanel), syncSidePanelClearance clears it + 16px gutter
+      // When coreAddedPx > 0 on #core-container, an inner #b5-pagewrapper already positioned after the rail
+      // must NOT get double-padded; only inner elements genuinely under #sidePanel receive clearance
       const pageWrapper = document.querySelector('#b5-pagewrapper') as HTMLElement;
+      coreContainer.getBoundingClientRect = () =>
+        ({ left: 0, right: 1200, width: 1200, height: 600, top: 60, bottom: 660, x: 0, y: 60, toJSON: () => ({}) }) as DOMRect;
+      pageWrapper.getBoundingClientRect = () =>
+        ({ left: 72, right: 1200, width: 1128, height: 500, top: 60, bottom: 560, x: 72, y: 60, toJSON: () => ({}) }) as DOMRect;
+      syncSidePanelClearance(document);
+      expect(coreContainer.getAttribute('data-vtop-helper-clearance')).toBe('72');
+      expect(pageWrapper.hasAttribute('data-vtop-helper-clearance')).toBe(false);
+
+      // Even if #core-container's box edge is 56px, if an inner #b5-pagewrapper / .dataTables_wrapper starts at 20px (e.g. negative margin under #sidePanel), syncSidePanelClearance clears it + 16px gutter
+      coreContainer.getBoundingClientRect = () =>
+        ({ left: 56, right: 1200, width: 1144, height: 600, top: 60, bottom: 660, x: 56, y: 60, toJSON: () => ({}) }) as DOMRect;
       pageWrapper.getBoundingClientRect = () =>
         ({ left: 20, right: 1200, width: 1180, height: 500, top: 60, bottom: 560, x: 20, y: 60, toJSON: () => ({}) }) as DOMRect;
       syncSidePanelClearance(document);
@@ -322,7 +342,8 @@ describe('dark mode foundation', () => {
       expect(layoutStyle).toContain('.main-content');
       expect(layoutStyle).toContain('padding-left: 280px !important;');
 
-      // Top alignment parity: with a 66px #vtopHeader, syncSidePanelClearance uses exact 66px (no +4px extra gap)
+      // Top alignment parity: with a 66px #vtopHeader, syncSidePanelClearance uses exact 66px,
+      // and shrinks cleanly down from e.g. 90px to 72px when header height > 66px (#31)
       const headerNav = document.createElement('nav');
       headerNav.id = 'vtopHeader';
       headerNav.getBoundingClientRect = () =>
@@ -331,6 +352,12 @@ describe('dark mode foundation', () => {
       document.body.style.paddingTop = '50px';
       syncSidePanelClearance(document);
       expect(document.body.style.paddingTop).toBe('66px');
+
+      headerNav.getBoundingClientRect = () =>
+        ({ left: 0, right: 1200, width: 1200, height: 72, top: 0, bottom: 72, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+      document.body.style.paddingTop = '90px';
+      syncSidePanelClearance(document);
+      expect(document.body.style.paddingTop).toBe('72px');
     } finally {
       document.head.innerHTML = '';
       document.body.innerHTML = '';
@@ -1414,7 +1441,147 @@ describe('privacy mode foundation', () => {
 
       router.stop();
     } finally {
+      stopDarkModeObservers(document);
       vi.useRealTimers();
+      delete document.documentElement.dataset.vtopDark;
+      document.head.innerHTML = '';
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('retains closed hoisted modals on the same page, removes orphaned hoisted modals on navigation (#10), scopes findWeekendOutingTable to headings (#11), syncs single-cell Marks clicks with row eyes (#27), keeps early paint slim (#13), skips direct nav hover (#15), and detects narrow-viewport avatars (#32)', () => {
+    try {
+      // #10: Closed hoisted modal stays in body on same page (re-openable), then removes on navigation
+      document.head.innerHTML = '';
+      document.body.innerHTML = `
+        <div id="core-container">
+          <div id="page-wrapper">
+            <div class="card" id="attCard">
+              <div class="modal show" id="attDetailModal" style="display: block;">Details</div>
+            </div>
+          </div>
+        </div>
+      `;
+      applyDarkMode(document, true);
+      const modal = document.getElementById('attDetailModal') as HTMLElement;
+      expect(modal.parentElement).toBe(document.body);
+      expect(modal.getAttribute('data-vh-hoisted-modal')).toBe('true');
+
+      // Close modal while staying on same page -> still preserved in body for re-open
+      modal.classList.remove('show');
+      modal.style.display = 'none';
+      applyDarkMode(document, true);
+      expect(document.getElementById('attDetailModal')).toBe(modal);
+
+      // Navigate away (replace #page-wrapper contents) -> closed hoisted modal is removed
+      document.getElementById('page-wrapper')!.innerHTML = '<div>Next Page</div>';
+      applyDarkMode(document, true);
+      expect(document.getElementById('attDetailModal')).toBeNull();
+
+      // #11: findWeekendOutingTable ignores notice paragraph text mentioning "weekend outing" unless heading matches
+      const noticePage = document.createElement('div');
+      noticePage.innerHTML = `
+        <p>Please complete your weekend outing approval before leaving hostel.</p>
+        <table><tbody><tr><td>Remark</td><td><input type="text" /></td></tr></tbody></table>
+      `;
+      expect(findWeekendOutingTable(noticePage)).toBeNull();
+
+      const headingPage = document.createElement('div');
+      headingPage.innerHTML = `
+        <h3>Weekend Outing Request</h3>
+        <table id="wkTbl"><tbody><tr><td>Out Time</td><td><select><option>10:00</option></select></td></tr></tbody></table>
+      `;
+      expect(findWeekendOutingTable(headingPage)?.id).toBe('wkTbl');
+
+      // #27: Single-cell click-to-peek in Marks keeps row eye unrevealed until ALL masked cells in that row are peeked
+      const marksDoc = makeDoc(marksHtml);
+      applyPrivacyMode(
+        marksDoc,
+        { enabled: true, peek: true, includeIdentity: false },
+        vitapAdapter,
+      );
+      const row1 = marksDoc.querySelector('#studentMarkView .tableContent-level1') as HTMLElement;
+      const scoredCell = row1.querySelector('td:nth-child(6)') as HTMLElement;
+      const weightCell = row1.querySelector('td:nth-child(7)') as HTMLElement;
+      const rowEye = row1.querySelector('[data-vtop-privacy-eye="true"]') as HTMLButtonElement;
+
+      scoredCell.click();
+      expect(scoredCell.getAttribute('data-vtop-privacy-peeked')).toBe('true');
+      expect(weightCell.getAttribute('data-vtop-privacy-peeked')).toBeNull();
+      expect(rowEye.getAttribute('aria-pressed')).toBe('false');
+
+      weightCell.click();
+      expect(rowEye.getAttribute('aria-pressed')).toBe('true');
+
+      scoredCell.click();
+      expect(rowEye.getAttribute('aria-pressed')).toBe('false');
+
+      // #13: Early paint helper toggles data-vtop-dark without running sanitizer or observer hooks,
+      //      and early.content.ts imports applyEarlyDarkMode (not heavy dark-mode index)
+      const earlyDoc = makeDoc('<html><head></head><body><div style="background: #fff;">X</div></body></html>');
+      applyEarlyDarkMode(earlyDoc, true);
+      expect(earlyDoc.documentElement.dataset.vtopDark).toBe('true');
+      expect(earlyDoc.querySelector('style[data-vtop-helper-style="dark"]')).not.toBeNull();
+      expect(earlyDoc.querySelector('[data-vtop-dark-surface]')).toBeNull();
+      expect(earlyDoc.documentElement.hasAttribute('data-vh-sidebar-hover')).toBe(false);
+      expect(earlyEntryRaw).toContain('applyEarlyDarkMode');
+      expect(earlyEntryRaw).not.toContain("from '../features/dark-mode'");
+
+      // #15: bindSidebarHover skips direct <a data-url="..."> navigation links
+      vi.useFakeTimers();
+      try {
+        stopDarkModeObservers(document);
+        document.body.innerHTML = `
+          <div id="sidePanel">
+            <div class="btn-toolbar">
+              <div class="btn-group-vertical">
+                <a id="directNavLink" data-url="academics/common/StudentTimeTable" href="#">Time Table</a>
+              </div>
+            </div>
+          </div>
+        `;
+        const origMatchMedia = window.matchMedia;
+        window.matchMedia = vi.fn().mockImplementation((q: string) => ({
+          matches: q.includes('hover: hover'),
+          media: q,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        })) as unknown as typeof window.matchMedia;
+
+        const stopObs = startDarkModeObservers(document);
+        const navLink = document.getElementById('directNavLink') as HTMLElement;
+        const clickSpy = vi.fn((e: Event) => e.preventDefault());
+        navLink.addEventListener('click', clickSpy);
+        navLink.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        vi.advanceTimersByTime(300);
+        expect(clickSpy).not.toHaveBeenCalled();
+
+        stopObs();
+        window.matchMedia = origMatchMedia;
+      } finally {
+        vi.useRealTimers();
+      }
+
+      // #32: Direct /vtop/users/image/ avatar detection works even on narrow viewports
+      const origInnerWidth = window.innerWidth;
+      Object.defineProperty(window, 'innerWidth', { value: 375, configurable: true });
+      document.body.innerHTML = `
+        <nav id="vtopHeader">
+          <img id="avatarNarrow" src="/vtop/users/image/?id=25BCE0001" />
+        </nav>
+      `;
+      const narrowImg = document.getElementById('avatarNarrow') as HTMLImageElement;
+      narrowImg.getBoundingClientRect = () =>
+        ({ left: 10, width: 32, height: 32, top: 10, right: 42, bottom: 42, x: 10, y: 10, toJSON: () => ({}) }) as DOMRect;
+      tagAvatar(document);
+      expect(narrowImg.getAttribute('data-vh-avatar')).toBe('true');
+      Object.defineProperty(window, 'innerWidth', { value: origInnerWidth, configurable: true });
+    } finally {
+      stopDarkModeObservers(document);
       delete document.documentElement.dataset.vtopDark;
       document.head.innerHTML = '';
       document.body.innerHTML = '';

@@ -11,6 +11,8 @@ import {
 } from '../../src/core/storage/schema';
 import {
   OPEN_COMMAND_PALETTE_EVENT,
+  openCommandPalette,
+  startCommandPalette,
 } from '../../src/features/command-palette';
 import { StandaloneLogout } from '../../src/features/logout';
 import { syncNextClassPill } from '../../src/features/next-class';
@@ -532,6 +534,7 @@ describe('QuickBar and Logout Shadow DOM UI components', () => {
     bar.closest('nav')?.addEventListener('click', navBubbleSpy);
 
     const ctx = new ContentScriptContext('test-quickbar-search');
+    const stopPalette = startCommandPalette(document);
     const handle = await mountQuickBar(ctx, document, vitapAdapter, DEFAULT_SETTINGS, 'timetable');
 
     const qbarHost = document.querySelector('vtop-helper-quick-bar') as HTMLElement;
@@ -540,9 +543,10 @@ describe('QuickBar and Logout Shadow DOM UI components', () => {
     const shadow = qbarHost.shadowRoot!;
     const qbarGroup = shadow.querySelector('.vh-qbar-group')!;
     const buttons = [...qbarGroup.querySelectorAll('button')];
-    const searchBtn = shadow.querySelector('button[aria-label="Quick Search (Ctrl+K)"]') as HTMLButtonElement;
+    const searchBtn = shadow.querySelector('button[aria-label^="Quick Search ("]') as HTMLButtonElement;
     expect(searchBtn).not.toBeNull();
-    expect(searchBtn.getAttribute('title')).toBe('Quick Search (Ctrl+K)');
+    expect(searchBtn.getAttribute('aria-label')).toMatch(/^Quick Search \((?:Ctrl\+K|⌘K)\)$/);
+    expect(searchBtn.getAttribute('title')).toBe(searchBtn.getAttribute('aria-label'));
     expect(searchBtn.querySelector('svg')).not.toBeNull();
     expect(searchBtn.querySelector('.vh-search-label')?.textContent).toBe('Search');
     // Immediately before Timetable inside the left group (after Print icon in navbar)
@@ -577,6 +581,7 @@ describe('QuickBar and Logout Shadow DOM UI components', () => {
 
     palette.remove();
     document.getElementById('vh-palette-style')?.remove();
+    stopPalette();
     handle?.unmount();
     ctx.notifyInvalidated();
     document.body.innerHTML = '';
@@ -701,6 +706,81 @@ describe('QuickBar and Logout Shadow DOM UI components', () => {
     document.querySelector('#vh-insights-style')?.remove();
     handle?.unmount();
     ctx.notifyInvalidated();
+    document.body.innerHTML = '';
+  });
+
+  it('prevents Ctrl+K "out" from matching Sign out (#1), gates palette/next-class on real login (#14), and detects Outing pages (#26)', async () => {
+    // 1) #1: Typing "out" + Enter in Command Palette opens Outing, NEVER Sign out
+    const parsedShell = loadShellDoc();
+    document.body.innerHTML = parsedShell.body.innerHTML;
+
+    const logoutBtn = document.querySelector('#logoutForm1 button[type="submit"]') as HTMLButtonElement;
+    const logoutSpy = vi.fn((e: Event) => e.preventDefault());
+    logoutBtn.addEventListener('click', logoutSpy);
+
+    const outingLink = document.querySelector(
+      '#sidePanel a[data-url="hostel/StudentWeekendOuting"]',
+    ) as HTMLElement;
+    const outingSpy = vi.fn();
+    outingLink.addEventListener('click', outingSpy);
+
+    const stopPalette = startCommandPalette(document);
+    openCommandPalette(document);
+
+    const palette = document.getElementById('vh-palette') as HTMLElement;
+    const input = palette.querySelector('input') as HTMLInputElement;
+    expect(palette.getAttribute('data-vtop-helper-host')).toBe('true');
+    expect(document.getElementById('vh-palette-style')?.getAttribute('data-vtop-helper-style')).toBe('palette');
+
+    input.value = 'out';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(palette.textContent).not.toContain('Sign out');
+    expect(palette.textContent).toContain('Weekend Outing');
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    expect(logoutSpy).not.toHaveBeenCalled();
+    expect(outingSpy).toHaveBeenCalledTimes(1);
+
+    // 2) #14: On login page with #vtopHeader + #vtopLoginForm, '/' and Ctrl+K do not preventDefault or open,
+    //    and syncNextClassPill does not mount #vh-next-class to document.body
+    document.body.innerHTML = `
+      <nav id="vtopHeader"></nav>
+      <form id="vtopLoginForm" action="/vtop/login">
+        <input name="username" />
+        <input type="password" name="password" />
+      </form>
+    `;
+    const slashEvent = new KeyboardEvent('keydown', { key: '/', cancelable: true, bubbles: true });
+    document.dispatchEvent(slashEvent);
+    expect(slashEvent.defaultPrevented).toBe(false);
+    expect(palette.classList.contains('open')).toBe(false);
+
+    const ctrlKEvent = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true, bubbles: true });
+    document.dispatchEvent(ctrlKEvent);
+    expect(ctrlKEvent.defaultPrevented).toBe(false);
+
+    await syncNextClassPill(document, new Date(2026, 11, 8, 9, 15, 0));
+    expect(document.getElementById('vh-next-class')).toBeNull();
+
+    // 3) #26: Adapter detects outing-general and outing-weekend markers and QuickBar highlights Outing
+    document.body.innerHTML = `<div id="core-container"><div class="ls-wrap"></div></div><nav id="vtopHeader"></nav><form id="logoutForm1"></form>`;
+    expect(vitapAdapter.detectPage(document)).toBe('outing-general');
+
+    document.body.innerHTML = `<div id="core-container"><table data-vh-weekend-table="true"></table></div><nav id="vtopHeader"></nav><form id="logoutForm1"></form>`;
+    expect(vitapAdapter.detectPage(document)).toBe('outing-weekend');
+
+    const { rerender } = render(
+      <QuickBar doc={document} adapter={vitapAdapter} settings={DEFAULT_SETTINGS} activePage="outing-general" />,
+    );
+    expect(screen.getByRole('button', { name: /Outing/i }).classList.contains('is-active')).toBe(true);
+    rerender(
+      <QuickBar doc={document} adapter={vitapAdapter} settings={DEFAULT_SETTINGS} activePage="outing-weekend" />,
+    );
+    expect(screen.getByRole('button', { name: /Outing/i }).classList.contains('is-active')).toBe(true);
+
+    stopPalette();
+    palette.remove();
+    document.getElementById('vh-palette-style')?.remove();
     document.body.innerHTML = '';
   });
 });

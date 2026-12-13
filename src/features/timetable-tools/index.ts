@@ -1,6 +1,6 @@
-import { getCachedTimetable } from '../../core/storage/client';
+import { getActiveLiveTimetable } from '../../core/storage/client';
 
-interface SlotLike {
+export interface SlotLike {
   day: string;
   startTime: string;
   endTime: string;
@@ -12,16 +12,32 @@ interface SlotLike {
   faculty?: string;
 }
 
-const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-const BYDAY: Record<string, string> = { SUN: 'SU', MON: 'MO', TUE: 'TU', WED: 'WE', THU: 'TH', FRI: 'FR', SAT: 'SA' };
-const GAP_MIN_MINUTES = 25;
+export interface FreeGap {
+  startMins: number;
+  endMins: number;
+  minutes: number;
+}
 
-let gapsOn = false;
+const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const BYDAY: Record<string, string> = {
+  SUN: 'SU',
+  MON: 'MO',
+  TUE: 'TU',
+  WED: 'WE',
+  THU: 'TH',
+  FRI: 'FR',
+  SAT: 'SA',
+};
+const GAP_MIN_MINUTES = 25;
 
 /* ---------- helpers ---------- */
 function slotsOf(cached: unknown): SlotLike[] {
   const isSlots = (v: unknown): v is SlotLike[] =>
-    Array.isArray(v) && v.length > 0 && typeof v[0] === 'object' && v[0] !== null && 'startTime' in v[0];
+    Array.isArray(v) &&
+    v.length > 0 &&
+    typeof v[0] === 'object' &&
+    v[0] !== null &&
+    'startTime' in v[0];
   if (isSlots(cached)) {
     return cached;
   }
@@ -51,7 +67,7 @@ function toMin(t: string | undefined): number | null {
   return hr * 60 + Number(m[2]);
 }
 
-function dur(min: number): string {
+export function formatDuration(min: number): string {
   if (min < 60) {
     return `${min}m`;
   }
@@ -60,8 +76,15 @@ function dur(min: number): string {
   return mm ? `${hr}h ${String(mm).padStart(2, '0')}m` : `${hr}h`;
 }
 
-function toast(text: string): void {
-  const t = document.createElement('div');
+function showToast(doc: Document, text: string): void {
+  const body = doc.body ?? doc.documentElement;
+  if (!body) {
+    return;
+  }
+  const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  const t = doc.createElement('div');
+  t.dataset.vtopHelperHost = 'true';
+  t.dataset.vhToast = 'true';
   t.textContent = text;
   t.setAttribute(
     'style',
@@ -69,16 +92,22 @@ function toast(text: string): void {
       'border-radius:999px;font:600 13px/1.2 inherit;color:#e8edf7;background:rgba(12,19,38,.92);' +
       'border:1px solid rgba(255,255,255,.14);box-shadow:0 12px 32px rgba(0,0,0,.45)',
   );
-  document.body.appendChild(t);
-  window.setTimeout(() => t.remove(), 2800);
+  body.appendChild(t);
+  win?.setTimeout(() => t.remove(), 2800);
 }
 
-/* ---------- .ics export ---------- */
+/* ---------- .ics export & validation ---------- */
 const pad = (n: number): string => String(n).padStart(2, '0');
-const ymd = (d: Date): string => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
-const hms = (m: number): string => `${pad(Math.floor(m / 60))}${pad(m % 60)}00`;
+const ymd = (d: Date): string =>
+  `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+const hms = (m: number): string =>
+  `${pad(Math.floor(m / 60))}${pad(m % 60)}00`;
 const esc = (s: string): string =>
-  s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+  s
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\r?\n/g, '\\n');
 
 function fold(line: string): string {
   const out: string[] = [];
@@ -91,7 +120,67 @@ function fold(line: string): string {
   return out.join('\r\n');
 }
 
-function buildIcs(slots: SlotLike[], untilYmd: string): { text: string; count: number } {
+export function computeEarliestDtStartYmd(
+  slots: readonly SlotLike[],
+  now: Date = new Date(),
+): string | null {
+  let earliest: string | null = null;
+  for (const s of slots) {
+    const day = s.day.toUpperCase().slice(0, 3);
+    const idx = DAYS.indexOf(day);
+    const a = toMin(s.startTime);
+    const b = toMin(s.endTime);
+    if (idx < 0 || a === null || b === null) {
+      continue;
+    }
+    const start = new Date(now);
+    start.setDate(now.getDate() + ((idx - now.getDay() + 7) % 7));
+    const date = ymd(start);
+    if (!earliest || date < earliest) {
+      earliest = date;
+    }
+  }
+  return earliest;
+}
+
+/**
+ * Strictly validate an ICS RRULE UNTIL date in YYYY-MM-DD format,
+ * rejecting calendar rollovers (e.g. Feb 30, month 99) and dates before earliest DTSTART.
+ */
+export function validateUntilDate(
+  raw: string,
+  earliestDtStartYmd?: string | null,
+): { ok: true; ymd: string } | { ok: false; error: string } {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+  if (!match) {
+    return { ok: false, error: 'Please use the format YYYY-MM-DD.' };
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const d = new Date(year, month - 1, day);
+  if (
+    d.getFullYear() !== year ||
+    d.getMonth() !== month - 1 ||
+    d.getDate() !== day
+  ) {
+    return { ok: false, error: 'Please enter a valid calendar date.' };
+  }
+  const formatted = `${match[1]}${match[2]}${match[3]}`;
+  if (earliestDtStartYmd && formatted < earliestDtStartYmd) {
+    return {
+      ok: false,
+      error: 'End date must be on or after the first scheduled class.',
+    };
+  }
+  return { ok: true, ymd: formatted };
+}
+
+export function buildIcs(
+  slots: readonly SlotLike[],
+  untilYmd: string,
+  today: Date = new Date(),
+): { text: string; count: number } {
   const lines: string[] = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -99,9 +188,8 @@ function buildIcs(slots: SlotLike[], untilYmd: string): { text: string; count: n
     'CALSCALE:GREGORIAN',
     'X-WR-CALNAME:VIT-AP Timetable',
   ];
-  const stamp = `${new Date().toISOString().replace(/[-:]/g, '').split('.')[0]}Z`;
+  const stamp = `${today.toISOString().replace(/[-:]/g, '').split('.')[0]}Z`;
   const seen = new Set<string>();
-  const today = new Date();
   let count = 0;
 
   for (const s of slots) {
@@ -121,7 +209,11 @@ function buildIcs(slots: SlotLike[], untilYmd: string): { text: string; count: n
     const start = new Date(today);
     start.setDate(today.getDate() + ((idx - today.getDay() + 7) % 7));
     const date = ymd(start);
-    const desc = [s.courseTitle, s.faculty ? `Faculty: ${s.faculty}` : '', s.slot ? `Slot: ${s.slot}` : '']
+    const desc = [
+      s.courseTitle,
+      s.faculty ? `Faculty: ${s.faculty}` : '',
+      s.slot ? `Slot: ${s.slot}` : '',
+    ]
       .filter(Boolean)
       .join('\n');
 
@@ -143,233 +235,146 @@ function buildIcs(slots: SlotLike[], untilYmd: string): { text: string; count: n
   return { text: lines.map(fold).join('\r\n') + '\r\n', count };
 }
 
-async function exportIcs(): Promise<void> {
-  let slots: SlotLike[] = [];
-  try {
-    slots = slotsOf(await getCachedTimetable());
-  } catch {
-    /* ignore */
+export interface ExportTimetableIcsOptions {
+  slots?: readonly SlotLike[];
+  doc?: Document;
+  promptFn?: (message: string, defaultValue: string) => string | null;
+  now?: Date;
+}
+
+/**
+ * Prompt for recurrence end date, validate against calendar & earliest DTSTART, and
+ * trigger local .ics file download without external requests.
+ */
+export async function exportTimetableIcs(
+  options: ExportTimetableIcsOptions = {},
+): Promise<boolean> {
+  const doc = options.doc ?? (typeof document !== 'undefined' ? document : null);
+  if (!doc) {
+    return false;
+  }
+  const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
+
+  let slots: SlotLike[] = options.slots ? [...options.slots] : [];
+  if (!options.slots) {
+    try {
+      slots = slotsOf(await getActiveLiveTimetable());
+    } catch {
+      slots = [];
+    }
   }
   if (slots.length === 0) {
-    toast('Open the Timetable page once so I can read your classes.');
-    return;
+    showToast(doc, 'Open the Timetable page once so I can read your classes.');
+    return false;
   }
-  const def = new Date();
+
+  const now = options.now ?? new Date();
+  const earliestDtStart = computeEarliestDtStartYmd(slots, now);
+  if (!earliestDtStart) {
+    showToast(doc, 'No valid scheduled classes found to export.');
+    return false;
+  }
+
+  const def = new Date(now);
   def.setDate(def.getDate() + 17 * 7);
-  const answer = window.prompt(
-    'Repeat classes weekly until (YYYY-MM-DD):',
-    `${def.getFullYear()}-${pad(def.getMonth() + 1)}-${pad(def.getDate())}`,
-  );
+  const defaultAnswer = `${def.getFullYear()}-${pad(def.getMonth() + 1)}-${pad(def.getDate())}`;
+  const ask =
+    options.promptFn ??
+    ((msg: string, defVal: string) => win?.prompt(msg, defVal) ?? null);
+  const answer = ask('Repeat classes weekly until (YYYY-MM-DD):', defaultAnswer);
   if (answer === null) {
-    return;
+    return false;
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(answer.trim())) {
-    toast('Please use the format YYYY-MM-DD.');
-    return;
+
+  const validation = validateUntilDate(answer, earliestDtStart);
+  if (!validation.ok) {
+    showToast(doc, validation.error);
+    return false;
   }
-  const { text, count } = buildIcs(slots, answer.trim().replace(/-/g, ''));
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/calendar;charset=utf-8' }));
-  const a = document.createElement('a');
+
+  const { text, count } = buildIcs(slots, validation.ymd, now);
+  const url = URL.createObjectURL(
+    new Blob([text], { type: 'text/calendar;charset=utf-8' }),
+  );
+  const a = doc.createElement('a');
+  a.dataset.vtopHelperHost = 'true';
   a.href = url;
   a.download = 'vit-ap-timetable.ics';
-  document.body.appendChild(a);
+  (doc.body ?? doc.documentElement)?.appendChild(a);
   a.click();
   a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-  toast(`Exported ${count} weekly classes. Open the file to add them to your calendar.`);
+  win?.setTimeout(() => URL.revokeObjectURL(url), 5000);
+  showToast(
+    doc,
+    `Exported ${count} weekly classes. Open the file to add them to your calendar.`,
+  );
+  return true;
 }
 
-document.addEventListener('vh:export-ics', () => void exportIcs());
+/* ---------- pure free-gap finder ---------- */
 
-/* ---------- free-gap finder ---------- */
-type Root = Document | ShadowRoot;
-
-function deepFind(selector: string): Element | null {
-  const direct = document.querySelector(selector);
-  if (direct) {
-    return direct;
-  }
-  const walk = (root: ParentNode): Element | null => {
-    for (const el of root.querySelectorAll('*')) {
-      const sr = (el as HTMLElement).shadowRoot;
-      if (sr) {
-        const hit = sr.querySelector(selector) ?? walk(sr);
-        if (hit) {
-          return hit;
-        }
-      }
+/** Find free gaps >= 25 minutes between visible classes in a single day column. */
+export function findFreeGaps(
+  daySlots: readonly Pick<SlotLike, 'startTime' | 'endTime'>[],
+  minGapMinutes = GAP_MIN_MINUTES,
+): FreeGap[] {
+  const intervals: Array<[number, number]> = [];
+  for (const s of daySlots) {
+    const start = toMin(s.startTime);
+    const end = toMin(s.endTime);
+    if (start !== null && end !== null && end > start) {
+      intervals.push([start, end]);
     }
-    return null;
+  }
+  if (intervals.length < 2) {
+    return [];
+  }
+  intervals.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+
+  const merged: Array<[number, number]> = [];
+  for (const cur of intervals) {
+    const last = merged[merged.length - 1];
+    if (last && cur[0] <= last[1]) {
+      last[1] = Math.max(last[1], cur[1]);
+    } else {
+      merged.push([cur[0], cur[1]]);
+    }
+  }
+
+  const gaps: FreeGap[] = [];
+  for (let i = 0; i + 1 < merged.length; i += 1) {
+    const a = merged[i]!;
+    const b = merged[i + 1]!;
+    const minutes = b[0] - a[1];
+    if (minutes >= minGapMinutes) {
+      gaps.push({
+        startMins: a[1],
+        endMins: b[0],
+        minutes: Math.round(minutes),
+      });
+    }
+  }
+  return gaps;
+}
+
+/**
+ * Listen for global Command Palette `vh:export-ics` dispatches and return a cleanup callback.
+ */
+export function startTimetableTools(
+  doc: Document | undefined = typeof document !== 'undefined' ? document : undefined,
+): () => void {
+  if (!doc) {
+    return () => {};
+  }
+  const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  if (win && win.top !== win) {
+    return () => {};
+  }
+  const handler = () => {
+    void exportTimetableIcs({ doc });
   };
-  return walk(document);
-}
-
-const GAP_CSS = `
-.vh-gap {
-  position: absolute; left: 4px; right: 4px; z-index: 1; display: flex; align-items: center; justify-content: center;
-  border-radius: 10px; pointer-events: none; box-sizing: border-box;
-  border: 1px dashed rgba(70, 196, 184, 0.6);
-  background: repeating-linear-gradient(135deg, rgba(70, 196, 184, 0.12) 0 8px, rgba(70, 196, 184, 0.03) 8px 16px);
-  color: #7ee8dc; font-size: 11px; font-weight: 700; letter-spacing: 0.02em; overflow: hidden; white-space: nowrap;
-}
-.vh-tt-root[data-theme="light"] .vh-gap {
-  border-color: rgba(13, 148, 136, 0.52);
-  background: repeating-linear-gradient(135deg, rgba(20, 184, 166, 0.12) 0 8px, rgba(20, 184, 166, 0.03) 8px 16px);
-  color: #0f766e;
-}
-`;
-
-function ensureGapStyle(root: Root): void {
-  if (root.querySelector('#vh-gap-style')) {
-    return;
-  }
-  const style = document.createElement('style');
-  style.id = 'vh-gap-style';
-  style.textContent = GAP_CSS;
-  (root instanceof Document ? root.head : root).appendChild(style);
-}
-
-function pxOf(v: string): number {
-  return Number.parseFloat(v) || 0;
-}
-
-function applyGaps(root: Root): void {
-  const blocks = [...root.querySelectorAll<HTMLElement>('.vh-tt-block')];
-
-  // px per minute, from the longest block's own time label
-  let ppm = 0;
-  let bestMins = 0;
-  for (const b of blocks) {
-    const label = b.querySelector('.vh-tt-block-time')?.textContent ?? '';
-    const times = [...label.matchAll(/\d{1,2}:\d{2}\s*(?:AM|PM)?/gi)].map((m) => toMin(m[0]));
-    const [s, e] = times;
-    if (s != null && e != null && e - s > bestMins) {
-      bestMins = e - s;
-      ppm = pxOf(b.style.height) / (e - s);
-    }
-  }
-
-  const groups = new Map<HTMLElement, HTMLElement[]>();
-  for (const b of blocks) {
-    const p = b.parentElement;
-    if (p) {
-      const list = groups.get(p) ?? [];
-      list.push(b);
-      groups.set(p, list);
-    }
-  }
-
-  for (const [parent, list] of groups) {
-    const gaps: Array<{ top: number; height: number; minutes: number }> = [];
-    if (gapsOn && ppm > 0) {
-      const iv = list
-        .map((b) => [pxOf(b.style.top), pxOf(b.style.top) + pxOf(b.style.height)] as [number, number])
-        .sort((x, y) => x[0] - y[0]);
-      const merged: Array<[number, number]> = [];
-      for (const cur of iv) {
-        const last = merged[merged.length - 1];
-        if (last && cur[0] <= last[1]) {
-          last[1] = Math.max(last[1], cur[1]);
-        } else {
-          merged.push([cur[0], cur[1]]);
-        }
-      }
-      for (let i = 0; i + 1 < merged.length; i += 1) {
-        const a = merged[i]!;
-        const b = merged[i + 1]!;
-        const minutes = (b[0] - a[1]) / ppm;
-        if (minutes >= GAP_MIN_MINUTES) {
-          gaps.push({ top: a[1] + 2, height: b[0] - a[1] - 4, minutes: Math.round(minutes) });
-        }
-      }
-    }
-    const sig = gapsOn ? JSON.stringify(gaps) : '';
-    if ((parent.dataset.vhGaps ?? '') === sig) {
-      continue;
-    }
-    parent.dataset.vhGaps = sig;
-    parent.querySelectorAll(':scope > .vh-gap').forEach((n) => n.remove());
-    for (const g of gaps) {
-      const d = document.createElement('div');
-      d.className = 'vh-gap';
-      d.style.top = `${g.top}px`;
-      d.style.height = `${g.height}px`;
-      d.textContent = `Free · ${dur(g.minutes)}`;
-      parent.appendChild(d);
-    }
-  }
-}
-
-/* ---------- controls ---------- */
-const observed = new WeakSet<Node>();
-let timer: number | undefined;
-let lastRoot: Root | null = null;
-
-function makeButton(text: string, mark: string): HTMLButtonElement {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.className = 'vh-tt-btn';
-  b.textContent = text;
-  b.setAttribute('data-vh-tt-tool', mark);
-  return b;
-}
-
-function mount(): void {
-  const controls = deepFind('.vh-tt-controls');
-  if (!controls) {
-    return;
-  }
-  const root = controls.getRootNode() as Root;
-  lastRoot = root;
-  ensureGapStyle(root);
-
-  if (!observed.has(root)) {
-    observed.add(root);
-    if (root !== document) {
-      new MutationObserver(schedule).observe(root, { childList: true, subtree: true });
-    }
-  }
-
-  if (!controls.querySelector('[data-vh-tt-tool="export"]')) {
-    const exp = makeButton('Export .ics', 'export');
-    exp.title = 'Download your timetable as a calendar file';
-    exp.addEventListener('click', () => void exportIcs());
-    controls.appendChild(exp);
-  }
-  if (!controls.querySelector('[data-vh-tt-tool="gaps"]')) {
-    const gap = makeButton(gapsOn ? 'Free gaps: On' : 'Find free gaps', 'gaps');
-    gap.title = 'Highlight free time between classes';
-    gap.setAttribute('aria-pressed', String(gapsOn));
-    gap.addEventListener('click', () => {
-      gapsOn = !gapsOn;
-      gap.textContent = gapsOn ? 'Free gaps: On' : 'Find free gaps';
-      gap.setAttribute('aria-pressed', String(gapsOn));
-      if (lastRoot) {
-        applyGaps(lastRoot);
-      }
-    });
-    controls.appendChild(gap);
-  }
-  applyGaps(root);
-}
-
-function schedule(): void {
-  window.clearTimeout(timer);
-  timer = window.setTimeout(mount, 250);
-}
-
-let started = false;
-function start(): void {
-  if (started || window.top !== window || !document.body) {
-    return;
-  }
-  started = true;
-  schedule();
-  new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
-}
-
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', start, { once: true });
-} else {
-  start();
+  doc.addEventListener('vh:export-ics', handler);
+  return () => {
+    doc.removeEventListener('vh:export-ics', handler);
+  };
 }

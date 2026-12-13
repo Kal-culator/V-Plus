@@ -738,7 +738,7 @@ export function saturationBlocks(
     const min = Math.min(r, g, b);
     pixels[i] =
       max === 0
-        ? Number.NaN
+        ? 0
         : Math.round(Math.fround(Math.fround((max - min) * 255) / max));
   }
 
@@ -765,12 +765,16 @@ export function saturationBlocks(
 export function thresholdBlock(block: Float32Array): Uint8Array {
   let sum = 0;
   for (let i = 0; i < block.length; i += 1) {
-    sum = Math.fround(sum + (block[i] ?? 0));
+    const val = block[i] ?? 0;
+    if (Number.isFinite(val)) {
+      sum = Math.fround(sum + val);
+    }
   }
-  const average = Math.fround(sum / block.length);
+  const average = block.length > 0 ? Math.fround(sum / block.length) : 0;
   const bits = new Uint8Array(block.length);
   for (let i = 0; i < block.length; i += 1) {
-    bits[i] = (block[i] ?? 0) > average ? 1 : 0;
+    const val = block[i] ?? 0;
+    bits[i] = Number.isFinite(val) && val > average ? 1 : 0;
   }
   return bits;
 }

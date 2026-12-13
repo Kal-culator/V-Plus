@@ -138,17 +138,18 @@ function mountPillInHeader(doc: Document, el: HTMLElement): boolean {
   return true;
 }
 
-function ensurePill(doc: Document): HTMLElement {
+function ensurePill(doc: Document): HTMLElement | null {
   ensureStyle(doc);
   if (pill && pill.ownerDocument === doc && pill.isConnected) {
-    mountPillInHeader(doc, pill);
-    return pill;
+    return mountPillInHeader(doc, pill) ? pill : null;
   }
   const existing = doc.getElementById('vh-next-class');
   if (existing) {
     pill = existing;
-    mountPillInHeader(doc, pill);
-    return pill;
+    return mountPillInHeader(doc, pill) ? pill : null;
+  }
+  if (!doc.querySelector('#vtopHeaderBarControl')) {
+    return null;
   }
   const btn = doc.createElement('button');
   btn.type = 'button';
@@ -164,17 +165,19 @@ function ensurePill(doc: Document): HTMLElement {
     }
   });
   if (!mountPillInHeader(doc, pill)) {
-    doc.body.appendChild(pill);
+    pill = null;
+    return null;
   }
   return pill;
 }
 
 function update(doc = document, now = new Date()): void {
-  const nav = doc.querySelector('nav#vtopHeader');
-  const state = nav ? compute(slots, now) : null;
-  if (!nav || !state) {
+  const loggedIn = vitapAdapter.isLoggedIn(doc);
+  const barControl = loggedIn ? doc.querySelector('#vtopHeaderBarControl') : null;
+  const state = loggedIn && barControl ? compute(slots, now) : null;
+  if (!loggedIn || !barControl || !state) {
     pill?.classList.remove('show', 'live');
-    if (!nav && pill?.isConnected) {
+    if ((!loggedIn || !barControl) && pill?.isConnected) {
       pill.remove();
     }
     return;
@@ -186,6 +189,9 @@ function update(doc = document, now = new Date()): void {
   }
 
   const el = ensurePill(doc);
+  if (!el) {
+    return;
+  }
   // Let CSS flexbox handle pill sizing via clamp() and ellipsis instead of JS width math
   el.style.removeProperty('max-width');
 
@@ -218,30 +224,46 @@ export async function syncNextClassPill(
   update(doc, now);
 }
 
-function start(): void {
-  if (started || window.top !== window) {
-    return;
+/**
+ * Start live NOW / NEXT navbar pill syncing and return a cleanup callback that stops
+ * all intervals, observers, storage watchers, and event listeners on invalidation.
+ */
+export function startNextClass(
+  doc: Document | undefined = typeof document !== 'undefined' ? document : undefined,
+): () => void {
+  if (!doc) {
+    return () => {};
+  }
+  const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  if (!win || win.top !== win || started) {
+    return () => {};
   }
   started = true;
-  void reload().then(() => update(document, new Date()));
+
+  void reload().then(() => update(doc, new Date()));
   try {
     unwatchLiveTimetable?.();
     unwatchLiveTimetable = watchActiveLiveTimetable((next) => {
       slots = slotsOf(next);
-      update(document, new Date());
+      update(doc, new Date());
     });
   } catch {
     /* ignore in isolated contexts */
   }
-  window.setInterval(() => update(document, new Date()), 15000);
-  window.setInterval(() => void reload(), 60000);
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
-      void reload().then(() => update(document, new Date()));
+
+  const onVisibilityChange = () => {
+    if (!doc.hidden) {
+      void reload().then(() => update(doc, new Date()));
     }
-  });
-  window.addEventListener('resize', () => update(document, new Date()));
-  document.addEventListener('vtop-helper:quickbar-mounted', () => update(document, new Date()));
+  };
+  const onResize = () => update(doc, new Date());
+  const onQuickbarMounted = () => update(doc, new Date());
+
+  const tickTimer = win.setInterval(() => update(doc, new Date()), 15000);
+  const reloadTimer = win.setInterval(() => void reload(), 60000);
+  doc.addEventListener('visibilitychange', onVisibilityChange);
+  win.addEventListener('resize', onResize);
+  doc.addEventListener('vtop-helper:quickbar-mounted', onQuickbarMounted);
 
   let headerObserverTimer: number | undefined;
   const headerObserver =
@@ -268,24 +290,33 @@ function start(): void {
           if (!relevant) {
             return;
           }
-          window.clearTimeout(headerObserverTimer);
-          headerObserverTimer = window.setTimeout(() => {
+          win.clearTimeout(headerObserverTimer);
+          headerObserverTimer = win.setTimeout(() => {
             if (slots.length === 0) {
-              void reload().then(() => update(document, new Date()));
+              void reload().then(() => update(doc, new Date()));
             } else {
-              update(document, new Date());
+              update(doc, new Date());
             }
           }, 50);
         })
       : null;
 
-  if (headerObserver && document.body) {
-    headerObserver.observe(document.body, { childList: true, subtree: true });
+  if (headerObserver && doc.body) {
+    headerObserver.observe(doc.body, { childList: true, subtree: true });
   }
-}
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', start, { once: true });
-} else {
-  start();
+  return () => {
+    started = false;
+    win.clearInterval(tickTimer);
+    win.clearInterval(reloadTimer);
+    if (headerObserverTimer !== undefined) {
+      win.clearTimeout(headerObserverTimer);
+    }
+    doc.removeEventListener('visibilitychange', onVisibilityChange);
+    win.removeEventListener('resize', onResize);
+    doc.removeEventListener('vtop-helper:quickbar-mounted', onQuickbarMounted);
+    headerObserver?.disconnect();
+    unwatchLiveTimetable?.();
+    unwatchLiveTimetable = null;
+  };
 }

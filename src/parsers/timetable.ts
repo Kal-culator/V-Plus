@@ -6,7 +6,7 @@ import type {
 import {
   classifyCourseType,
   cleanText,
-  parseSemesterLabel,
+  parseSemesterInfo,
 } from './shared';
 
 export interface ParsedTimetableCourse {
@@ -20,6 +20,7 @@ export interface ParsedTimetableCourse {
 }
 
 export interface ParsedTimetableData {
+  semesterId?: string | null;
   semesterLabel: string | null;
   totalCredits: number;
   courses: ParsedTimetableCourse[];
@@ -48,8 +49,21 @@ const VALID_DAYS = new Set<TimetableDay>([
   'SUN',
 ]);
 
-const TIME_PATTERN = /^\d{2}:\d{2}$/;
+const TIME_PATTERN = /^\d{1,2}:\d{2}$/;
 const LAB_SLOT_NUM_PATTERN = /^L(\d+)$/i;
+
+function normalizeTime(raw: string): string | null {
+  if (!TIME_PATTERN.test(raw)) {
+    return null;
+  }
+  const [hStr, mStr] = raw.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return null;
+  }
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
 
 function toMinutes(hhmm: string): number {
   const [hStr, mStr] = hhmm.split(':');
@@ -216,9 +230,9 @@ function buildTimeWindows(
   const len = Math.min(startCells.length, endCells.length);
   const windows: Array<TimeWindow | null> = [];
   for (let i = 0; i < len; i++) {
-    const start = cleanText(startCells[i]);
-    const end = cleanText(endCells[i]);
-    if (TIME_PATTERN.test(start) && TIME_PATTERN.test(end)) {
+    const start = normalizeTime(cleanText(startCells[i]));
+    const end = normalizeTime(cleanText(endCells[i]));
+    if (start && end) {
       windows.push({ start, end });
     } else {
       windows.push(null);
@@ -365,10 +379,13 @@ export function parseTimetable(doc: Document): ParseTimetableResult {
     return { ok: false, reason: 'invalid-timetable-structure' };
   }
 
+  const semesterInfo = parseSemesterInfo(doc, classNbrs);
+
   return {
     ok: true,
     data: {
-      semesterLabel: parseSemesterLabel(doc, classNbrs),
+      semesterId: semesterInfo.id,
+      semesterLabel: semesterInfo.label,
       totalCredits,
       courses,
       slots: mergeConsecutiveLabSlots(slots),

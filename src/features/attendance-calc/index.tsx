@@ -287,6 +287,10 @@ const ATTENDANCE_SHADOW_CSS = `
     stroke: #ef4444;
   }
 
+  .vh-ring-progress.is-neutral {
+    stroke: #64748b;
+  }
+
   .vh-ring-value {
     position: absolute;
     inset: 0;
@@ -381,6 +385,12 @@ const ATTENDANCE_SHADOW_CSS = `
     border: 0;
   }
 
+  .vh-att-badge.status-neutral {
+    background: rgba(148, 163, 184, 0.14);
+    color: #94a3b8;
+    border: 0;
+  }
+
   .vh-att-actions {
     display: flex;
     flex-wrap: nowrap;
@@ -466,6 +476,15 @@ const ATTENDANCE_SHADOW_CSS = `
   .vh-att-root[data-theme="light"] .vh-att-right {
     border-top-color: #e2e8f0;
   }
+
+  .vh-att-root[data-theme="light"] .vh-ring-progress.is-neutral {
+    stroke: #94a3b8;
+  }
+
+  .vh-att-root[data-theme="light"] .vh-att-badge.status-neutral {
+    background: rgba(100, 116, 139, 0.14);
+    color: #475569;
+  }
 `;
 
 const COURSE_TYPE_ORDER: Record<ParsedAttendanceCourse['courseType'], number> = {
@@ -503,9 +522,9 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 function getBinaryTone(
   result: AttendanceCalcResult,
   isNinePointer: boolean,
-): 'is-safe' | 'is-shortage' {
+): 'is-safe' | 'is-shortage' | 'is-neutral' {
   if (result.total === 0) {
-    return 'is-shortage';
+    return 'is-neutral';
   }
   if (result.currentPercent + 1e-6 < LOCKED_TARGET_PERCENT) {
     return 'is-shortage';
@@ -685,7 +704,11 @@ export function AttendanceCalcPanel({
           const clampedPct = Math.min(100, Math.max(0, result.currentPercent));
           const dashOffset = RING_CIRCUMFERENCE * (1 - clampedPct / 100);
           const pillToneClass =
-            ringTone === 'is-safe' ? 'status-safe' : 'status-shortage';
+            ringTone === 'is-safe'
+              ? 'status-safe'
+              : ringTone === 'is-neutral'
+                ? 'status-neutral'
+                : 'status-shortage';
 
           return (
             <div

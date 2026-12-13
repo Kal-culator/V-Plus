@@ -1,3 +1,5 @@
+import { vitapAdapter } from '../../adapters/vitap';
+
 export const OPEN_COMMAND_PALETTE_EVENT = 'vtop-helper:open-command-palette';
 
 type Entry = { label: string; hint: string; run: () => void };
@@ -30,8 +32,7 @@ let entries: Entry[] = [];
 let shown: Entry[] = [];
 let sel = 0;
 
-const boundDocs = new WeakSet<Document>();
-const boundWindows = new WeakSet<Window>();
+/* bound docs tracked in activePaletteCleanups */
 
 function resolveDoc(doc?: Document): Document | null {
   return doc ?? (typeof document !== 'undefined' ? document : null);
@@ -49,12 +50,16 @@ function labelOf(el: HTMLElement): string {
   );
 }
 
+const COMMAND_PALETTE_SKIP_SELECTOR =
+  '#logoutForm1, form[action*="/vtop/logout" i], [data-bs-toggle="dropdown"], [data-bs-toggle="offcanvas"], #navbarDropdown, .navbar-toggler';
+
 function collect(doc: Document): Entry[] {
   const out: Entry[] = [];
   const seen = new Set<string>();
   const roots: Array<[string, string]> = [
-    ['nav#vtopHeader', 'Top bar'],
     ['#sidePanel', 'Sidebar'],
+    ['#expandedSideBar', 'Menu'],
+    ['nav#vtopHeader', 'Top bar'],
   ];
   for (const [sel2, hint] of roots) {
     const r = doc.querySelector(sel2);
@@ -62,9 +67,20 @@ function collect(doc: Document): Entry[] {
       continue;
     }
     for (const el of r.querySelectorAll<HTMLElement>('a, button, [onclick]')) {
+      if (
+        el.matches(COMMAND_PALETTE_SKIP_SELECTOR) ||
+        el.closest(COMMAND_PALETTE_SKIP_SELECTOR) !== null
+      ) {
+        continue;
+      }
       const label = labelOf(el);
       const key = label.toLowerCase();
-      if (!label || label.length > 60 || seen.has(key)) {
+      if (
+        !label ||
+        label.length > 60 ||
+        seen.has(key) ||
+        /^(?:sign\s*out|log\s*out)$/i.test(label)
+      ) {
         continue;
       }
       seen.add(key);
@@ -139,12 +155,14 @@ function build(doc: Document): void {
   if (!doc.getElementById(STYLE_ID)) {
     const style = doc.createElement('style');
     style.id = STYLE_ID;
+    style.dataset.vtopHelperStyle = 'palette';
     style.textContent = CSS;
     (doc.head ?? doc.documentElement).appendChild(style);
   }
   doc.getElementById(ID)?.remove();
   root = doc.createElement('div');
   root.id = ID;
+  root.dataset.vtopHelperHost = 'true';
   const box = doc.createElement('div');
   box.className = 'vh-p-box';
   input = doc.createElement('input');
@@ -167,7 +185,7 @@ function build(doc: Document): void {
 
 function open(doc?: Document): void {
   const targetDoc = resolveDoc(doc);
-  if (!targetDoc || !targetDoc.querySelector('nav#vtopHeader')) {
+  if (!targetDoc || !vitapAdapter.isLoggedIn(targetDoc)) {
     return;
   }
   if (!root || root.ownerDocument !== targetDoc || !root.isConnected) {
@@ -216,51 +234,78 @@ function typing(t: EventTarget | null): boolean {
   return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 }
 
-function bindCommandPalette(): void {
-  if (typeof document !== 'undefined' && !boundDocs.has(document)) {
-    boundDocs.add(document);
-    document.addEventListener(
-      'keydown',
-      (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-          if (!document.querySelector('nav#vtopHeader')) {
-            return;
-          }
-          e.preventDefault();
-          e.stopPropagation();
-          toggleCommandPalette(document);
-          return;
-        }
-        if (!isOpen(document)) {
-          if (e.key === '/' && !typing(e.target) && !e.ctrlKey && !e.metaKey && !e.altKey) {
-            e.preventDefault();
-            open(document);
-          }
-          return;
-        }
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          close();
-        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-          e.preventDefault();
-          sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % Math.max(shown.length, 1);
-          render();
-        } else if (e.key === 'Enter') {
-          e.preventDefault();
-          choose(sel);
-        }
-      },
-      true,
-    );
-  }
+const activePaletteCleanups = new WeakMap<Document, () => void>();
 
-  if (typeof window !== 'undefined' && !boundWindows.has(window)) {
-    boundWindows.add(window);
-    window.addEventListener(OPEN_COMMAND_PALETTE_EVENT, (event) => {
-      const detail = (event as CustomEvent<{ doc?: Document }> | undefined)?.detail;
-      toggleCommandPalette(detail?.doc);
-    });
+/**
+ * Bind Ctrl+K / `/` shortcut listeners and quick-search open events on a VTOP Document,
+ * returning an explicit cleanup function for content-script invalidation.
+ */
+export function startCommandPalette(
+  doc: Document | undefined = typeof document !== 'undefined' ? document : undefined,
+): () => void {
+  if (!doc) {
+    return () => {};
   }
+  const existing = activePaletteCleanups.get(doc);
+  if (existing) {
+    return existing;
+  }
+  const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if (!vitapAdapter.isLoggedIn(doc)) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      toggleCommandPalette(doc);
+      return;
+    }
+    if (!isOpen(doc)) {
+      if (
+        e.key === '/' &&
+        !typing(e.target) &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        vitapAdapter.isLoggedIn(doc)
+      ) {
+        e.preventDefault();
+        open(doc);
+      }
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      sel =
+        (sel + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) %
+        Math.max(shown.length, 1);
+      render();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      choose(sel);
+    }
+  };
+
+  const onOpenEvent = (event: Event) => {
+    const detail = (event as CustomEvent<{ doc?: Document }> | undefined)?.detail;
+    toggleCommandPalette(detail?.doc ?? doc);
+  };
+
+  doc.addEventListener('keydown', onKeyDown, true);
+  win?.addEventListener(OPEN_COMMAND_PALETTE_EVENT, onOpenEvent);
+
+  const cleanup = () => {
+    doc.removeEventListener('keydown', onKeyDown, true);
+    win?.removeEventListener(OPEN_COMMAND_PALETTE_EVENT, onOpenEvent);
+    activePaletteCleanups.delete(doc);
+    close();
+  };
+
+  activePaletteCleanups.set(doc, cleanup);
+  return cleanup;
 }
-
-bindCommandPalette();

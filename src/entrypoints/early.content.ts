@@ -5,7 +5,7 @@ import {
   syncEarlyPaintMirrors,
   watchSettings,
 } from '../core/storage/client';
-import { applyDarkMode } from '../features/dark-mode';
+import { applyEarlyDarkMode } from '../features/dark-mode/early';
 import { applyEarlyPrivacyAttributes } from '../features/privacy-mode';
 import { tryAutoStudentLogin } from '../features/auto-student-login';
 
@@ -15,7 +15,7 @@ export default defineContentScript({
   main(ctx) {
     // Synchronous mirror read avoids white flash before async chrome.storage.local resolves.
     const mirror = readEarlyPaintMirrors();
-    applyDarkMode(document, mirror.darkMode);
+    applyEarlyDarkMode(document, mirror.darkMode);
     applyEarlyPrivacyAttributes(document, mirror.privacyMode, false);
 
     let invalidated = false;
@@ -26,7 +26,7 @@ export default defineContentScript({
         darkMode: settings.features.darkMode,
         privacyMode: settings.features.privacyMode,
       });
-      applyDarkMode(document, settings.features.darkMode);
+      applyEarlyDarkMode(document, settings.features.darkMode);
       applyEarlyPrivacyAttributes(
         document,
         settings.features.privacyMode,

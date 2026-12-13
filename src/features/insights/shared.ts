@@ -159,6 +159,7 @@ export function ensureStyle(doc: Document = document): void {
   }
   const style = doc.createElement('style');
   style.id = STYLE_ID;
+  style.dataset.vtopHelperStyle = 'insights';
   style.textContent = CSS;
   (doc.head ?? doc.documentElement).appendChild(style);
 }
@@ -188,22 +189,50 @@ export function hash(input: string): string {
 
 export const fmt = (n: number): string => String(Number(n.toFixed(2)));
 
-export function runWhenReady(fn: () => void): void {
+export function runWhenReady(
+  fn: () => void,
+  doc: Document = document,
+): () => void {
+  const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
   let timer: number | undefined;
+  let observer: MutationObserver | null = null;
+  let domReadyAttached = false;
+
   const schedule = (): void => {
-    window.clearTimeout(timer);
-    timer = window.setTimeout(fn, 150);
+    win?.clearTimeout(timer);
+    if (win) {
+      timer = win.setTimeout(fn, 150);
+    } else {
+      fn();
+    }
   };
+
   const start = (): void => {
-    if (!document.body) {
+    if (!doc.body) {
       return;
     }
     schedule();
-    new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+    if (typeof MutationObserver !== 'undefined') {
+      observer = new MutationObserver(schedule);
+      observer.observe(doc.body, { childList: true, subtree: true });
+    }
   };
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start, { once: true });
+
+  if (doc.readyState === 'loading') {
+    domReadyAttached = true;
+    doc.addEventListener('DOMContentLoaded', start, { once: true });
   } else {
     start();
   }
+
+  return () => {
+    if (timer !== undefined) {
+      win?.clearTimeout(timer);
+    }
+    if (domReadyAttached) {
+      doc.removeEventListener('DOMContentLoaded', start);
+    }
+    observer?.disconnect();
+    observer = null;
+  };
 }

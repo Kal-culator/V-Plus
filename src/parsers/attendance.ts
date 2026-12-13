@@ -48,12 +48,20 @@ function splitCourseDetail(raw: string): {
 } {
   const firstSep = raw.indexOf(' - ');
   const lastSep = raw.lastIndexOf(' - ');
-  if (firstSep === -1 || lastSep <= firstSep) {
+  if (firstSep === -1) {
     return {
       courseCode: raw,
       courseTitle: raw,
       courseTypeLabel: '',
       courseType: classifyCourseType(raw),
+    };
+  }
+  if (lastSep === firstSep) {
+    return {
+      courseCode: raw.slice(0, firstSep).trim(),
+      courseTitle: raw.slice(firstSep + 3).trim(),
+      courseTypeLabel: '',
+      courseType: 'OTHER',
     };
   }
   const courseCode = raw.slice(0, firstSep).trim();
@@ -111,7 +119,7 @@ export function parseAttendance(doc: Document): ParseAttendanceResult {
 
   for (let i = 0; i < rows.length; i++) {
     const cells = rows[i]?.querySelectorAll(':scope > td') ?? [];
-    if (cells.length < 9) {
+    if (cells.length < 8) {
       continue;
     }
 
@@ -135,7 +143,7 @@ export function parseAttendance(doc: Document): ParseAttendanceResult {
     const pctText = cleanText(cells[7]).replace('%', '').trim();
     const pctNum = Number(pctText);
     const reportedPercent = pctText !== '' && Number.isFinite(pctNum) ? pctNum : null;
-    const debarStatus = cleanText(cells[8]) || '-';
+    const debarStatus = cells[8] ? cleanText(cells[8]) || '-' : '-';
 
     if (classInfo.classId) {
       classIds.push(classInfo.classId);

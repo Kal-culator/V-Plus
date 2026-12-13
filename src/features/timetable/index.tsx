@@ -15,6 +15,11 @@ import type {
 import type { ParsedTimetableData } from '../../parsers/timetable';
 import { parseTimetable } from '../../parsers/timetable';
 import {
+  exportTimetableIcs,
+  findFreeGaps,
+  formatDuration,
+} from '../timetable-tools';
+import {
   createDocumentMountState,
   mountDocumentSingleton,
 } from '../shared/mountSingleton';
@@ -810,6 +815,41 @@ const TIMETABLE_SHADOW_CSS = `
     border-color: #e2e8f0;
     background: #f8fafc;
   }
+
+  .vh-gap {
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 10px;
+    pointer-events: none;
+    box-sizing: border-box;
+    border: 1px dashed rgba(70, 196, 184, 0.6);
+    background: repeating-linear-gradient(
+      135deg,
+      rgba(70, 196, 184, 0.12) 0 8px,
+      rgba(70, 196, 184, 0.03) 8px 16px
+    );
+    color: #7ee8dc;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .vh-tt-root[data-theme="light"] .vh-gap {
+    border-color: rgba(13, 148, 136, 0.52);
+    background: repeating-linear-gradient(
+      135deg,
+      rgba(20, 184, 166, 0.12) 0 8px,
+      rgba(20, 184, 166, 0.03) 8px 16px
+    );
+    color: #0f766e;
+  }
 `;
 
 interface CoursePalette {
@@ -1132,11 +1172,32 @@ export function TimetableGrid({
   doc,
   data,
   settings,
-  now = new Date(),
+  now,
 }: TimetableGridProps) {
   const [filter, setFilter] = useState<FilterKind>('ALL');
   const [selectedSlot, setSelectedSlot] = useState<TimetableSlot | null>(null);
   const [showOriginal, setShowOriginal] = useState<boolean>(settings.showNativeTimetable);
+  const [gapsOn, setGapsOn] = useState<boolean>(false);
+  const [clockNow, setClockNow] = useState<Date>(() => now ?? new Date());
+
+  useEffect(() => {
+    if (now !== undefined) {
+      return;
+    }
+    const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
+    if (!win) {
+      return;
+    }
+    setClockNow(new Date());
+    const id = win.setInterval(() => {
+      setClockNow(new Date());
+    }, 30_000);
+    return () => {
+      win.clearInterval(id);
+    };
+  }, [doc, now]);
+
+  const effectiveNow = now ?? clockNow;
 
   useEffect(() => {
     setShowOriginal(settings.showNativeTimetable);
@@ -1178,8 +1239,8 @@ export function TimetableGrid({
     };
   }, [doc, selectedSlot]);
 
-  const todayKey = JS_DAY_TO_TIMETABLE[now.getDay()] ?? 'MON';
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const todayKey = JS_DAY_TO_TIMETABLE[effectiveNow.getDay()] ?? 'MON';
+  const nowMinutes = effectiveNow.getHours() * 60 + effectiveNow.getMinutes();
 
   const allSlotsByDay = new Map<TimetableDay, TimetableSlot[]>();
   const filteredSlotsByDay = new Map<TimetableDay, TimetableSlot[]>();
@@ -1216,7 +1277,7 @@ export function TimetableGrid({
   const liveSlot = todaySlots.find((s) => {
     const start = toMinutes(s.startTime);
     const end = toMinutes(s.endTime);
-    return nowMinutes >= start && nowMinutes <= end;
+    return nowMinutes >= start && nowMinutes < end;
   });
   const nextSlot = todaySlots.find((s) => toMinutes(s.startTime) > nowMinutes);
 
@@ -1291,6 +1352,31 @@ export function TimetableGrid({
               ? 'Hide Original Table'
               : 'Show Original Table'}
           </button>
+          <button
+            type="button"
+            className="vh-tt-btn"
+            data-vh-tt-tool="export"
+            title="Download your timetable as a calendar file"
+            onClick={() =>
+              void exportTimetableIcs({
+                slots: data.slots,
+                doc,
+                now: effectiveNow,
+              })
+            }
+          >
+            Export .ics
+          </button>
+          <button
+            type="button"
+            className="vh-tt-btn"
+            data-vh-tt-tool="gaps"
+            aria-pressed={gapsOn}
+            title="Highlight free time between classes"
+            onClick={() => setGapsOn((prev) => !prev)}
+          >
+            {gapsOn ? 'Free gaps: On' : 'Find free gaps'}
+          </button>
         </div>
       </div>
 
@@ -1339,16 +1425,16 @@ export function TimetableGrid({
                   data-testid="tt-now-pill"
                   style={{ top: `${nowTopPx}px` }}
                 >
-                  {formatHHMM(now)}
+                  {formatHHMM(effectiveNow)}
                 </span>
               )}
             </div>
 
             {visibleDays.map((day) => {
               const isToday = day === todayKey;
-              const positionedSlots = layoutDaySlots(
-                filteredSlotsByDay.get(day) ?? [],
-              );
+              const dayFilteredSlots = filteredSlotsByDay.get(day) ?? [];
+              const positionedSlots = layoutDaySlots(dayFilteredSlots);
+              const dayGaps = gapsOn ? findFreeGaps(dayFilteredSlots) : [];
 
               return (
                 <div
@@ -1383,11 +1469,29 @@ export function TimetableGrid({
                       />
                     ))}
 
+                  {dayGaps.map((g) => {
+                    const topPx =
+                      Math.round((g.startMins - GRID_START_MIN) * PX_PER_MINUTE) + 2;
+                    const heightPx = Math.max(
+                      0,
+                      Math.round((g.endMins - g.startMins) * PX_PER_MINUTE) - 4,
+                    );
+                    return (
+                      <div
+                        key={`${day}-gap-${g.startMins}-${g.endMins}`}
+                        className="vh-gap"
+                        style={{ top: `${topPx}px`, height: `${heightPx}px` }}
+                      >
+                        Free · {formatDuration(g.minutes)}
+                      </div>
+                    );
+                  })}
+
                   {positionedSlots.map(({ slot, startMins, endMins, lane, lanes }) => {
                     const topPx = Math.round((startMins - GRID_START_MIN) * PX_PER_MINUTE);
                     const heightPx = Math.round((endMins - startMins) * PX_PER_MINUTE);
                     const isLive =
-                      isToday && nowMinutes >= startMins && nowMinutes <= endMins;
+                      isToday && nowMinutes >= startMins && nowMinutes < endMins;
                     const isNext = !isLive && isToday && nextSlot === slot;
                     const palette =
                       coursePalettes.get(slot.courseCode) ?? activePalettes[0]!;
@@ -1564,9 +1668,11 @@ export function mountTimetableUi(
 
       const semSelect = doc.querySelector('#studentTimeTable #semesterSubId, #semesterSubId');
       const activeSemId =
-        semSelect instanceof HTMLSelectElement && semSelect.value
+        (semSelect instanceof HTMLSelectElement && semSelect.value
           ? semSelect.value
-          : undefined;
+          : undefined) ??
+        parsed.data.semesterId ??
+        undefined;
       await cacheParsedTimetable(parsed.data, activeSemId);
 
       let latestSettings = initialSettings;

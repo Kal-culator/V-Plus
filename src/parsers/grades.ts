@@ -56,14 +56,14 @@ const SUMMARY_HEADER_KEYS: ReadonlyArray<
   ['creditsRegistered', /credits?\s*registered/i],
   ['creditsEarned', /credits?\s*earned/i],
   ['cgpa', /\bcgpa\b/i],
-  ['S', /^s\s*grades?$/i],
-  ['A', /^a\s*grades?$/i],
-  ['B', /^b\s*grades?$/i],
-  ['C', /^c\s*grades?$/i],
-  ['D', /^d\s*grades?$/i],
-  ['E', /^e\s*grades?$/i],
-  ['F', /^f\s*grades?$/i],
-  ['N', /^n\s*grades?$/i],
+  ['S', /^s(?:\s*grades?)?$/i],
+  ['A', /^a(?:\s*grades?)?$/i],
+  ['B', /^b(?:\s*grades?)?$/i],
+  ['C', /^c(?:\s*grades?)?$/i],
+  ['D', /^d(?:\s*grades?)?$/i],
+  ['E', /^e(?:\s*grades?)?$/i],
+  ['F', /^f(?:\s*grades?)?$/i],
+  ['N', /^n(?:\s*grades?)?$/i],
 ];
 
 function extractSummaryFromTable(table: Element): ParsedSummaryFields | null {
@@ -187,13 +187,30 @@ function extractSummaryFromTable(table: Element): ParsedSummaryFields | null {
 }
 
 function parseCourses(root: ParentNode): ParsedGradeCourse[] {
-  const scopedRows = root.querySelectorAll(
-    '.col-md-12:nth-of-type(2) tr.tableContent:not([id^="detailsView_"])',
-  );
-  const candidateRows =
-    scopedRows.length > 0
-      ? scopedRows
-      : root.querySelectorAll('tr.tableContent:not([id^="detailsView_"])');
+  const scopedRows = [
+    ...root.querySelectorAll(
+      '.col-md-12:nth-of-type(2) tr.tableContent:not([id^="detailsView_"])',
+    ),
+  ];
+  let candidateRows = scopedRows;
+  if (candidateRows.length === 0) {
+    const tables = [...root.querySelectorAll('table')];
+    const matchingTable = tables.find((table) => {
+      const boxHeader = cleanText(table.closest('.box')?.querySelector('.box-header'));
+      if (/effective\s+grades/i.test(boxHeader)) {
+        return true;
+      }
+      const headers = [...table.querySelectorAll('th, tr.tableHeader td, thead td')]
+        .map((el) => cleanText(el))
+        .join(' | ');
+      return /\bcourse\s*code\b/i.test(headers) && /\bgrade\b/i.test(headers);
+    });
+    if (matchingTable) {
+      candidateRows = [
+        ...matchingTable.querySelectorAll('tr.tableContent:not([id^="detailsView_"])'),
+      ].filter((row) => row.closest('table') === matchingTable);
+    }
+  }
 
   const courses: ParsedGradeCourse[] = [];
 
@@ -241,7 +258,7 @@ export function parseGradeHistory(doc: Document): ParseGradeHistoryResult {
   if (isCreditsOrCurriculumPage(doc)) {
     return { ok: false, reason: 'grade-history-not-found' };
   }
-  const form = doc.querySelector('#studentGradeView');
+  const form = doc.querySelector('#studentGradeView, #studentGradeHistory');
   const mainSection =
     doc.querySelector('#main-section') ??
     doc.querySelector('#core-container') ??

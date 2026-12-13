@@ -1,38 +1,64 @@
 const AVATAR_ATTR = 'data-vh-avatar';
 
-function tagAvatar(): void {
-  const nav = document.querySelector('nav#vtopHeader');
+export function tagAvatar(doc: Document = document): void {
+  const nav = doc.querySelector('nav#vtopHeader');
   if (!nav || nav.querySelector(`img[${AVATAR_ATTR}]`)) {
     return;
   }
+  const direct = nav.querySelector('img[src*="/vtop/users/image/"]');
+  if (direct) {
+    direct.setAttribute(AVATAR_ATTR, 'true');
+    return;
+  }
+  const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  const halfWidth = (win?.innerWidth ?? 0) / 2;
   for (const img of nav.querySelectorAll('img')) {
     const r = img.getBoundingClientRect();
-    if (r.width >= 20 && r.left > window.innerWidth / 2) {
+    if (r.width >= 20 && r.left > halfWidth) {
       img.setAttribute(AVATAR_ATTR, 'true');
       return;
     }
   }
 }
 
-let timer: number | undefined;
-let started = false;
-function schedule(): void {
-  window.clearTimeout(timer);
-  timer = window.setTimeout(tagAvatar, 80);
-}
-
-function start(): void {
-  if (started || !document.body) {
-    return;
+/**
+ * Tag the student profile photo in #vtopHeader cleanly across lazy loads,
+ * resizes, and AJAX header swaps, returning a cleanup callback for invalidation.
+ */
+export function startAvatarFix(
+  doc: Document | undefined = typeof document !== 'undefined' ? document : undefined,
+): () => void {
+  if (!doc) {
+    return () => {};
   }
-  started = true;
-  schedule();
-  window.addEventListener('load', schedule);
-  new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
-}
+  const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  let timer: number | undefined;
+  const schedule = () => {
+    win?.clearTimeout(timer);
+    if (win) {
+      timer = win.setTimeout(() => tagAvatar(doc), 80);
+    } else {
+      tagAvatar(doc);
+    }
+  };
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', start, { once: true });
-} else {
-  start();
+  schedule();
+  win?.addEventListener('load', schedule);
+  win?.addEventListener('resize', schedule);
+  const observer =
+    typeof MutationObserver !== 'undefined' && doc.body
+      ? new MutationObserver(schedule)
+      : null;
+  if (observer && doc.body) {
+    observer.observe(doc.body, { childList: true, subtree: true });
+  }
+
+  return () => {
+    if (timer !== undefined) {
+      win?.clearTimeout(timer);
+    }
+    win?.removeEventListener('load', schedule);
+    win?.removeEventListener('resize', schedule);
+    observer?.disconnect();
+  };
 }

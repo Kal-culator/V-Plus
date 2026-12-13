@@ -148,4 +148,49 @@ describe('attendance DOM parser', () => {
       defaultSessionWeight: 2,
     });
   });
+
+  it('handles 2-part course titles with "to" without false Theory classification (#21) and parses 8-column attendance tables (#29)', () => {
+    const doc = makeDoc(`
+      <div id="viewStudentAttendance">
+        <table id="AttendanceDetailDataTable">
+          <tbody>
+            <tr>
+              <td>1</td><td>Gen</td>
+              <td>CSE1001 - Intro to Computing</td>
+              <td>AP1 - A1 - 101</td>
+              <td>FAC1</td><td>8</td><td>10</td><td>80%</td>
+            </tr>
+            <tr>
+              <td>2</td><td>Gen</td>
+              <td>CSE1002 - Intro to Robotics</td>
+              <td>AP2 - L1+L2 - 102</td>
+              <td>FAC2</td><td>4</td><td>4</td><td>100%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `);
+
+    const result = parseAttendance(doc);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.data.courses).toHaveLength(2);
+    expect(result.data.courses[0]).toMatchObject({
+      courseCode: 'CSE1001',
+      courseTitle: 'Intro to Computing',
+      courseTypeLabel: '',
+      courseType: 'OTHER',
+      defaultSessionWeight: 1,
+      debarStatus: '-',
+    });
+    // Lab slot still resolves to LAB (2x) cleanly even on 2-part title & 8-column table
+    expect(result.data.courses[1]).toMatchObject({
+      courseCode: 'CSE1002',
+      courseTitle: 'Intro to Robotics',
+      courseType: 'LAB',
+      defaultSessionWeight: 2,
+      debarStatus: '-',
+    });
+  });
 });

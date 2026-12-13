@@ -4,6 +4,6 @@
     "jsx": "react-jsx",
     "jsxImportSource": "preact",
     "resolveJsonModule": true,
-    "types": ["vitest/globals"]
+    "types": ["vitest/globals", "chrome"]
   }
 }

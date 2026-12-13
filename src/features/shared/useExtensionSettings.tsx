@@ -36,9 +36,9 @@ export const REPOSITORY_URL = resolveRepositoryUrl(packageMeta as PackageRepoMet
 
 export function getExtensionVersion(): string {
   try {
-    return browser?.runtime?.getManifest?.()?.version || '1.0.0';
+    return browser?.runtime?.getManifest?.()?.version || '1.1';
   } catch {
-    return '1.0.0';
+    return '1.1';
   }
 }
 
@@ -92,7 +92,7 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
   {
     key: 'attendanceCalc',
     label: 'Attendance Calculator',
-    description: 'Can Bunk / Need metrics with target switcher and live + / - simulation.',
+    description: 'Can Bunk / Need metrics locked to 75% with live + / - simulation.',
   },
   {
     key: 'cgpaCalc',
@@ -175,7 +175,7 @@ interface AttendanceDefaultsFieldsProps {
   ninePointerLabel: string;
 }
 
-/** Shared Attendance Target % and 9-Pointer controls reused across Popup and Options. */
+/** Shared 9-Pointer control reused across Popup and Options. */
 export function AttendanceDefaultsFields({
   idPrefix,
   settings,
@@ -183,39 +183,20 @@ export function AttendanceDefaultsFields({
   ninePointerLabel,
 }: AttendanceDefaultsFieldsProps) {
   return (
-    <>
-      <div className="vh-field-row">
-        <label htmlFor={`${idPrefix}-target-pct`}>Target Attendance %</label>
-        <input
-          id={`${idPrefix}-target-pct`}
-          className="vh-input"
-          type="number"
-          min={1}
-          max={100}
-          value={settings.attendanceTargetPercent}
-          onInput={(e) => {
-            const value = Number((e.currentTarget as HTMLInputElement).value);
-            if (Number.isFinite(value)) {
-              void onPatch({ attendanceTargetPercent: value });
-            }
-          }}
-        />
-      </div>
-      <div className="vh-field-row">
-        <label htmlFor={`${idPrefix}-nine-pointer`}>{ninePointerLabel}</label>
-        <input
-          id={`${idPrefix}-nine-pointer`}
-          className="vh-switch"
-          type="checkbox"
-          checked={settings.isNinePointer}
-          onChange={(e) => {
-            void onPatch({
-              isNinePointer: (e.currentTarget as HTMLInputElement).checked,
-            });
-          }}
-        />
-      </div>
-    </>
+    <div className="vh-field-row">
+      <label htmlFor={`${idPrefix}-nine-pointer`}>{ninePointerLabel}</label>
+      <input
+        id={`${idPrefix}-nine-pointer`}
+        className="vh-switch"
+        type="checkbox"
+        checked={settings.isNinePointer}
+        onChange={(e) => {
+          void onPatch({
+            isNinePointer: (e.currentTarget as HTMLInputElement).checked,
+          });
+        }}
+      />
+    </div>
   );
 }
 

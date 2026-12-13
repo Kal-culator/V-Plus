@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import { ContentScriptContext } from 'wxt/utils/content-script-context';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import {
   getCachedGradeSummary,
@@ -324,6 +324,77 @@ describe('CGPA & Target CGPA Planner Shadow DOM UI', () => {
     expect(document.querySelector('vtop-helper-cgpa-calc')).not.toBeNull();
     gradesHandle?.unmount();
     ctxGrades.notifyInvalidated();
+    document.body.innerHTML = '';
+  });
+
+  it('preserves 0-credit courses in SGPA sliders (#25), mounts on #studentGradeHistory, and exposes Open Grade History fallback button (#23)', async () => {
+    render(
+      <CgpaCalcPanel
+        gradeData={null}
+        cachedGradeSummary={null}
+        cachedCourses={[
+          {
+            courseCode: 'STS1001',
+            courseTitle: 'Zero Credit Skill Course',
+            courseType: 'THEORY',
+            credits: 0,
+            slot: 'A1',
+            venue: '101',
+            faculty: 'FAC1',
+          },
+          {
+            courseCode: 'CSE1001',
+            courseTitle: 'Core CS',
+            courseType: 'THEORY',
+            credits: 4,
+            slot: 'B1',
+            venue: '102',
+            faculty: 'FAC2',
+          },
+        ]}
+        settings={DEFAULT_SETTINGS}
+      />,
+    );
+
+    const zeroRow = screen.getByTestId('slider-course-STS1001');
+    const zeroCredits = zeroRow.querySelector('input[type="number"]') as HTMLInputElement;
+    expect(zeroCredits.value).toBe('0');
+    cleanup();
+
+    // Manual banner shows Open Grade History trigger that clicks VTOP native StudentGradeHistory link
+    document.body.innerHTML = `
+      <nav id="vtopHeader"></nav>
+      <div id="sidePanel">
+        <a data-url="examinations/examGradeView/StudentGradeHistory" href="javascript:void(0);">Grade History</a>
+      </div>
+      <div id="core-container">
+        <div id="main-section">
+          <div id="studentGradeHistory">
+            <select id="semesterSubId"><option value="">-- Choose --</option></select>
+          </div>
+        </div>
+      </div>
+    `;
+    const historyLinkSpy = vi.fn();
+    document
+      .querySelector('a[data-url="examinations/examGradeView/StudentGradeHistory"]')
+      ?.addEventListener('click', historyLinkSpy);
+
+    expect(vitapAdapter.detectPage(document)).toBe('grade-history');
+    const ctxHistory = new ContentScriptContext('test-cgpa-grade-history-id');
+    const handle = await mountCgpaCalcUi(ctxHistory, document, DEFAULT_SETTINGS);
+    expect(handle).not.toBeNull();
+
+    const shadow = document.querySelector('vtop-helper-cgpa-calc')?.shadowRoot;
+    const openBtn = [...(shadow?.querySelectorAll('button') ?? [])].find((b) =>
+      /Open Grade History/i.test(b.textContent ?? ''),
+    ) as HTMLButtonElement;
+    expect(openBtn).not.toBeUndefined();
+    openBtn.click();
+    expect(historyLinkSpy).toHaveBeenCalledTimes(1);
+
+    handle?.unmount();
+    ctxHistory.notifyInvalidated();
     document.body.innerHTML = '';
   });
 });
