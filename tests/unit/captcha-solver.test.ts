@@ -387,6 +387,34 @@ describe('Offline VTOP Image CAPTCHA Solver (MIT vitap-mate port)', () => {
 
       handle?.unmount();
 
+      // Chrome password manager :-webkit-autofill preview where .value is still "" must NOT submit blank credentials until unlocked
+      window.sessionStorage.clear();
+      const password = document.querySelector('#password') as HTMLInputElement;
+      password.value = '';
+      captchaInput.value = '';
+      submitSpy.mockClear();
+      const origMatches = password.matches.bind(password);
+      vi.spyOn(password, 'matches').mockImplementation((sel: string) =>
+        sel === ':-webkit-autofill' || sel === ':autofill' ? true : origMatches(sel),
+      );
+      const handleMasked = mountCaptchaSolver(ctx, document, {
+        enabled: true,
+        autoSubmitLogin: true,
+      });
+      vi.advanceTimersByTime(350);
+      expect(submitSpy).not.toHaveBeenCalled();
+      expect(document.querySelector('[data-vh-autofill-hint="true"]')).not.toBeNull();
+
+      // Once user clicks page and Chrome silently unlocks real password .value (without firing input), auto-submit fires and clears hint
+      password.value = 'saved-secret';
+      document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      vi.advanceTimersByTime(350);
+      expect(submitSpy).toHaveBeenCalledTimes(1);
+      expect(document.querySelector('[data-vh-autofill-hint="true"]')).toBeNull();
+      handleMasked?.unmount();
+
+      handle?.unmount();
+
       // Authenticated page resets attempt counter to 0 cleanly
       resetAutoLoginAttempts(document);
       expect(window.sessionStorage.getItem(AUTO_LOGIN_ATTEMPTS_KEY)).toBe('0');
