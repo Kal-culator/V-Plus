@@ -6,6 +6,7 @@ export default defineConfig({
   manifestVersion: 3,
   manifest: ({ browser }) => ({
     name: 'V+',
+    version: '1.1',
     description:
       'Offline dark mode, privacy masking, quick navbar, CAPTCHA solver, timetable, and attendance/CGPA calculators for VIT-AP VTOP.',
     icons: {
@@ -21,7 +22,7 @@ export default defineConfig({
           browser_specific_settings: {
             gecko: {
               id: 'vplus@vplus-vitap.github.io',
-              strict_min_version: '1.1',
+              strict_min_version: '140.0',
               data_collection_permissions: {
                 required: ['none'],
               },
