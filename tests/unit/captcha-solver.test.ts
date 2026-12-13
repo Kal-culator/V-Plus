@@ -387,7 +387,7 @@ describe('Offline VTOP Image CAPTCHA Solver (MIT vitap-mate port)', () => {
 
       handle?.unmount();
 
-      // Chrome password manager :-webkit-autofill preview where .value is still "" must NOT submit blank credentials until unlocked
+      // Chrome password manager :-webkit-autofill preview where .value is still "" must NOT submit blank credentials or inject a click-anywhere hint
       window.sessionStorage.clear();
       const password = document.querySelector('#password') as HTMLInputElement;
       password.value = '';
@@ -403,14 +403,12 @@ describe('Offline VTOP Image CAPTCHA Solver (MIT vitap-mate port)', () => {
       });
       vi.advanceTimersByTime(350);
       expect(submitSpy).not.toHaveBeenCalled();
-      expect(document.querySelector('[data-vh-autofill-hint="true"]')).not.toBeNull();
+      expect(document.querySelector('[data-vh-autofill-hint="true"]')).toBeNull();
 
-      // Once user clicks page and Chrome silently unlocks real password .value (without firing input), auto-submit fires and clears hint
-      password.value = 'saved-secret';
+      // Clicking the page background does not trigger a click-anywhere auto-submit
       document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       vi.advanceTimersByTime(350);
-      expect(submitSpy).toHaveBeenCalledTimes(1);
-      expect(document.querySelector('[data-vh-autofill-hint="true"]')).toBeNull();
+      expect(submitSpy).not.toHaveBeenCalled();
       handleMasked?.unmount();
 
       handle?.unmount();

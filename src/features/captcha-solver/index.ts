@@ -860,85 +860,12 @@ export function mountCaptchaSolver(
     boundLoginForm = null;
   };
 
-  const isAutofillPreview = (input: HTMLInputElement | null): boolean => {
-    if (!input || input.value.trim() !== '') {
-      return false;
-    }
-    try {
-      return input.matches(':autofill') || input.matches(':-webkit-autofill');
-    } catch {
-      return false;
-    }
-  };
-
   const areCredentialsPopulated = (): boolean => {
     const userOk =
       boundUsernameInput !== null && boundUsernameInput.value.trim() !== '';
     const passOk =
       boundPasswordInput !== null && boundPasswordInput.value.trim() !== '';
     return userOk && passOk;
-  };
-
-  let gestureUnlockTimers: number[] = [];
-  const onAutofillUnlockGesture = () => {
-    if (disposed || submittedThisMount) return;
-    if (
-      !doc.querySelector('[data-vh-autofill-hint="true"]') &&
-      !isAutofillPreview(boundUsernameInput) &&
-      !isAutofillPreview(boundPasswordInput)
-    ) {
-      return;
-    }
-    for (const id of gestureUnlockTimers) window.clearTimeout(id);
-    gestureUnlockTimers = [0, 60, 180].map((delay) =>
-      window.setTimeout(() => {
-        if (!disposed) evaluateAutoSubmit();
-      }, delay),
-    );
-  };
-  doc.addEventListener('click', onAutofillUnlockGesture, true);
-  doc.addEventListener('pointerup', onAutofillUnlockGesture, true);
-  doc.addEventListener('keydown', onAutofillUnlockGesture, true);
-
-  const syncAutofillGestureHint = () => {
-    const existing = doc.querySelector('[data-vh-autofill-hint="true"]');
-    const needsGesture =
-      !disposed &&
-      autoSolveEnabled &&
-      autoSubmitEnabled &&
-      !submittedThisMount &&
-      !userInteractedAfterReady &&
-      lastSolvedSrc !== null &&
-      !areCredentialsPopulated() &&
-      (isAutofillPreview(boundUsernameInput) || isAutofillPreview(boundPasswordInput));
-
-    if (!needsGesture) {
-      existing?.remove();
-      return;
-    }
-    if (existing) {
-      return;
-    }
-    const form = boundLoginForm ?? doc.querySelector(LOGIN_FORM_SELECTOR);
-    const submitEl = form instanceof HTMLFormElement ? findSubmitControl(form) : null;
-    const anchor = submitEl?.parentElement ?? form;
-    if (!anchor) {
-      return;
-    }
-    const hint = doc.createElement('div');
-    hint.setAttribute('data-vh-autofill-hint', 'true');
-    hint.textContent = 'CAPTCHA solved — click anywhere on the page to unlock Chrome autofill & sign in';
-    hint.setAttribute(
-      'style',
-      'margin: 8px 0; padding: 8px 12px; border-radius: 8px; font-size: 12px; font-weight: 600;' +
-        'text-align: center; color: #38bdf8; background: rgba(56, 189, 248, 0.12);' +
-        'border: 1px solid rgba(56, 189, 248, 0.3);',
-    );
-    if (submitEl && submitEl.parentElement === anchor) {
-      anchor.insertBefore(hint, submitEl);
-    } else {
-      anchor.appendChild(hint);
-    }
   };
 
   const hasValidNativeCaptcha = (): boolean => {
@@ -1015,8 +942,6 @@ export function mountCaptchaSolver(
       clearSubmitTimers();
       return;
     }
-
-    syncAutofillGestureHint();
     if (areCredentialsPopulated()) {
       if (autofillPollTimer !== null) {
         clearInterval(autofillPollTimer);
@@ -1056,8 +981,7 @@ export function mountCaptchaSolver(
   };
 
   const onManualCredentialInteraction = () => {
-    if (isAutofillPreview(boundUsernameInput) || isAutofillPreview(boundPasswordInput)) { return; }
-      userInteractedAfterReady = true;
+    userInteractedAfterReady = true;
     clearSubmitTimers();
   };
 
@@ -1072,8 +996,7 @@ export function mountCaptchaSolver(
       if (lastSolvedSrc === null) {
         userEditedBeforeSolve = true;
       } else {
-        if (isAutofillPreview(boundUsernameInput) || isAutofillPreview(boundPasswordInput)) { return; }
-      userInteractedAfterReady = true;
+        userInteractedAfterReady = true;
         clearSubmitTimers();
       }
     }
@@ -1081,7 +1004,6 @@ export function mountCaptchaSolver(
 
   const onUserCaptchaPointerOrKey = () => {
     if (lastSolvedSrc !== null) {
-      if (isAutofillPreview(boundUsernameInput) || isAutofillPreview(boundPasswordInput)) { return; }
       userInteractedAfterReady = true;
       clearSubmitTimers();
     }
@@ -1207,12 +1129,6 @@ export function mountCaptchaSolver(
       isOtpVerificationScreen(doc)
     ) {
       clearMissingTimers();
-      for (const id of gestureUnlockTimers) window.clearTimeout(id);
-    gestureUnlockTimers = [];
-    doc.removeEventListener('click', onAutofillUnlockGesture, true);
-    doc.removeEventListener('pointerup', onAutofillUnlockGesture, true);
-    doc.removeEventListener('keydown', onAutofillUnlockGesture, true);
-    doc.querySelector('[data-vh-autofill-hint="true"]')?.remove();
     removeRecoveryCards(doc);
       restoreHiddenRecaptcha(doc);
       return;
