@@ -5,7 +5,8 @@ export default defineConfig({
   srcDir: 'src',
   manifestVersion: 3,
   manifest: ({ browser }) => ({
-    name: 'V+',
+    name: 'V+ : The VIT-AP VTop Helper',
+    short_name: 'V+',
     version: '1.3',
     description:
       'Offline dark mode, privacy masking, quick navbar, CAPTCHA solver, timetable, and attendance/CGPA calculators for VIT-AP VTOP.',
