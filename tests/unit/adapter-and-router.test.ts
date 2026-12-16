@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createVitapAdapter,
+  vitapAdapter,
   type VitapSelectorMap,
 } from '../../src/adapters/vitap';
 import { startVtopRouter } from '../../src/core/router';
+import { DEFAULT_SETTINGS } from '../../src/core/storage/schema';
 import { startCommandPalette } from '../../src/features/command-palette';
+import { startCourseMaterialDownloader } from '../../src/features/course-materials';
 import { startDarkModeObservers } from '../../src/features/dark-mode';
 import { startAvatarFix } from '../../src/features/dark-mode/avatarFix';
 import { startMarksInsights } from '../../src/features/insights';
@@ -30,6 +33,7 @@ const EMPTY_SELECTORS: VitapSelectorMap = {
     attendance: null,
     'outing-weekend': null,
     'outing-general': null,
+    'course-page': null,
   },
   pageMarkers: {
     timetable: null,
@@ -38,6 +42,7 @@ const EMPTY_SELECTORS: VitapSelectorMap = {
     'grade-history': null,
     'outing-weekend': null,
     'outing-general': null,
+    'course-page': null,
   },
   privacySensitiveSelectors: {
     marks: [],
@@ -60,6 +65,7 @@ const TEST_SELECTORS: VitapSelectorMap = {
     attendance: '[data-nav="attendance"]',
     'outing-weekend': '[data-nav="outing-weekend"]',
     'outing-general': '[data-nav="outing-general"]',
+    'course-page': '[data-nav="course-page"]',
   },
   pageMarkers: {
     timetable: '#timetable-view',
@@ -68,6 +74,7 @@ const TEST_SELECTORS: VitapSelectorMap = {
     'grade-history': '#grade-history-view',
     'outing-weekend': '#outing-weekend-view',
     'outing-general': '#outing-general-view',
+    'course-page': '#course-page-view',
   },
   privacySensitiveSelectors: {
     marks: ['.mark-cell'],
@@ -148,6 +155,86 @@ describe('vitap adapter (null stubs and injected selectors)', () => {
 
     expect(adapter.triggerLogout(doc)).toEqual({ ok: true });
     expect(submitSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('prevents default javascript: href navigation on VTOP data-url / no-op anchors while preserving delegated clicks and regular links', () => {
+    const doc = makeDocument(`
+      <html>
+        <body>
+          <div id="expandedSideBar">
+            <a class="systemMainMenu" data-url="academics/common/StudentCoursePage" href="javascript:void(0);">Course Page</a>
+            <a class="systemMainMenu" data-url="academics/common/StudentTimeTable" href="/vtop/timetable">Timetable</a>
+          </div>
+          <a id="noop-js" href="javascript:void(0);">Noop JS</a>
+        </body>
+      </html>
+    `);
+
+    const jsAnchor = doc.querySelector(
+      'a[data-url="academics/common/StudentCoursePage"]',
+    ) as HTMLAnchorElement;
+    const normalAnchor = doc.querySelector(
+      'a[data-url="academics/common/StudentTimeTable"]',
+    ) as HTMLAnchorElement;
+    const noopJsAnchor = doc.getElementById('noop-js') as HTMLAnchorElement;
+
+    let jsDelegatedDefaultPrevented: boolean | null = null;
+    let normalDelegatedDefaultPrevented: boolean | null = null;
+    let noopDelegatedDefaultPrevented: boolean | null = null;
+
+    const jsElementSpy = vi.fn();
+    const jsDelegatedSpy = vi.fn((ev: Event) => {
+      if (ev.target === jsAnchor) {
+        jsDelegatedDefaultPrevented = ev.defaultPrevented;
+      }
+    });
+    jsAnchor.addEventListener('click', jsElementSpy);
+    doc.addEventListener('click', jsDelegatedSpy);
+
+    expect(vitapAdapter.triggerNav(doc, 'course-page')).toEqual({ ok: true });
+    expect(jsElementSpy).toHaveBeenCalledTimes(1);
+    expect(jsDelegatedSpy).toHaveBeenCalledTimes(1);
+    expect(jsDelegatedDefaultPrevented).toBe(true);
+
+    // Confirm listener was cleaned up so subsequent clicks are not forced defaultPrevented
+    let cleanupCheckPrevented: boolean | null = null;
+    doc.addEventListener(
+      'click',
+      (ev: Event) => {
+        if (ev.target === jsAnchor) cleanupCheckPrevented = ev.defaultPrevented;
+      },
+      { once: true },
+    );
+    jsAnchor.click();
+    expect(cleanupCheckPrevented).toBe(false);
+
+    // Regular non-javascript: link remains un-prevented
+    const normalElementSpy = vi.fn();
+    const normalDelegatedSpy = vi.fn((ev: Event) => {
+      if (ev.target === normalAnchor) {
+        normalDelegatedDefaultPrevented = ev.defaultPrevented;
+      }
+    });
+    normalAnchor.addEventListener('click', normalElementSpy);
+    doc.addEventListener('click', normalDelegatedSpy);
+
+    expect(vitapAdapter.triggerNav(doc, 'timetable')).toEqual({ ok: true });
+    expect(normalElementSpy).toHaveBeenCalledTimes(1);
+    expect(normalDelegatedSpy).toHaveBeenCalledTimes(1);
+    expect(normalDelegatedDefaultPrevented).toBe(false);
+
+    // No-op javascript: anchor without data-url is also prevented safely
+    const noopAdapter = createVitapAdapter({
+      ...TEST_SELECTORS,
+      navTriggers: { ...TEST_SELECTORS.navTriggers, marks: '#noop-js' },
+    });
+    doc.addEventListener('click', (ev: Event) => {
+      if (ev.target === noopJsAnchor) {
+        noopDelegatedDefaultPrevented = ev.defaultPrevented;
+      }
+    });
+    expect(noopAdapter.triggerNav(doc, 'marks')).toEqual({ ok: true });
+    expect(noopDelegatedDefaultPrevented).toBe(true);
   });
 });
 
@@ -345,6 +432,7 @@ describe('MutationObserver SPA router', () => {
         startMarksInsights(document),
         startAvatarFix(document),
         startSemesterFilter(document),
+        startCourseMaterialDownloader(document, () => DEFAULT_SETTINGS),
         startDarkModeObservers(document),
       ];
 
@@ -367,6 +455,7 @@ describe('MutationObserver SPA router', () => {
       expect(contentRaw).toContain('stopMarksInsights()');
       expect(contentRaw).toContain('stopAvatarFix()');
       expect(contentRaw).toContain('stopSemesterFilter()');
+      expect(contentRaw).toContain('stopCourseMaterialDownloader()');
       expect(contentRaw).toContain('stopDarkObservers()');
 
       vi.restoreAllMocks();

@@ -37,6 +37,7 @@ describe('storage schema and client', () => {
     expect(settings.attendanceTargetPercent).toBe(75);
     expect(settings.isNinePointer).toBe(false);
     expect(settings.privacyPeek).toBe(false);
+    expect(settings.renameCourseMaterialsByTopic).toBe(true);
   });
 
   it('toggles individual feature flags in chrome.storage.local without clobbering siblings', async () => {
@@ -141,6 +142,7 @@ describe('storage schema and client', () => {
       updateSettings({ attendanceTargetPercent: 80 }),
       updateSettings({ isNinePointer: true }),
       updateSettings({ privacyPeek: true }),
+      updateSettings({ renameCourseMaterialsByTopic: false }),
       setFeatureEnabled('privacyMode', true),
     ]);
 
@@ -148,6 +150,7 @@ describe('storage schema and client', () => {
     expect(settings.attendanceTargetPercent).toBe(80);
     expect(settings.isNinePointer).toBe(true);
     expect(settings.privacyPeek).toBe(true);
+    expect(settings.renameCourseMaterialsByTopic).toBe(false);
     expect(settings.features.privacyMode).toBe(true);
   });
 

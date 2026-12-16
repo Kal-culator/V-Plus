@@ -21,6 +21,7 @@ import {
   type CgpaCalcMountHandle,
 } from '../features/cgpa-calc';
 import { startCommandPalette } from '../features/command-palette';
+import { startCourseMaterialDownloader } from '../features/course-materials';
 import { applyDarkMode, startDarkModeObservers } from '../features/dark-mode';
 import { startAvatarFix } from '../features/dark-mode/avatarFix';
 import { startMarksInsights } from '../features/insights';
@@ -276,6 +277,10 @@ export default defineContentScript({
     const stopMarksInsights = startMarksInsights(document);
     const stopAvatarFix = startAvatarFix(document);
     const stopSemesterFilter = startSemesterFilter(document);
+    const stopCourseMaterialDownloader = startCourseMaterialDownloader(
+      document,
+      () => currentSettings,
+    );
 
     const router = startVtopRouter({
       doc: document,
@@ -349,6 +354,7 @@ export default defineContentScript({
       window.removeEventListener('resize', handleResize);
       unwatch();
       router.stop();
+      stopCourseMaterialDownloader();
       stopSemesterFilter();
       stopAvatarFix();
       stopMarksInsights();

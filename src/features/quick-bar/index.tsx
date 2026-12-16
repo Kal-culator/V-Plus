@@ -516,6 +516,7 @@ const QUICKBAR_SHADOW_CSS = `
 
 const PRIMARY_NAV_ITEMS: ReadonlyArray<{ label: string; target: VtopNavTarget }> = [
   { label: 'Timetable', target: 'timetable' },
+  { label: 'Course Page', target: 'course-page' },
   { label: 'Marks', target: 'marks' },
   { label: 'Grades', target: 'grades' },
   { label: 'Attendance', target: 'attendance' },

@@ -125,6 +125,22 @@ export function OptionsApp() {
             }}
           />
         </div>
+        <div className="vh-field-row">
+          <label htmlFor="opt-rename-materials">
+            Rename downloaded Course Page materials after topic
+          </label>
+          <input
+            id="opt-rename-materials"
+            className="vh-switch"
+            type="checkbox"
+            checked={settings.renameCourseMaterialsByTopic}
+            onChange={(e) => {
+              void patchSettings({
+                renameCourseMaterialsByTopic: (e.currentTarget as HTMLInputElement).checked,
+              });
+            }}
+          />
+        </div>
       </section>
 
       <section className="vh-card">

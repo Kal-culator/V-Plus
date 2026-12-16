@@ -43,6 +43,7 @@ const PRIVACY_SELECTORS: VitapSelectorMap = {
     attendance: null,
     'outing-weekend': null,
     'outing-general': null,
+    'course-page': null,
   },
   pageMarkers: {
     timetable: null,
@@ -51,6 +52,7 @@ const PRIVACY_SELECTORS: VitapSelectorMap = {
     'grade-history': null,
     'outing-weekend': null,
     'outing-general': null,
+    'course-page': null,
   },
   privacySensitiveSelectors: {
     marks: ['.mark-val'],

@@ -45,6 +45,7 @@ describe('QuickBar and Logout Shadow DOM UI components', () => {
     const clickSpies = new Map<string, ReturnType<typeof vi.fn>>();
     for (const url of [
       'academics/common/StudentTimeTable',
+      'academics/common/StudentCoursePage',
       'examinations/StudentMarkView',
       'examinations/examGradeView/StudentGradeView',
       'academics/common/StudentAttendance',
@@ -53,9 +54,16 @@ describe('QuickBar and Logout Shadow DOM UI components', () => {
     ]) {
       const spy = vi.fn();
       clickSpies.set(url, spy);
-      doc
-        .querySelector(`#expandedSideBar a.systemMainMenu[data-url="${url}"]`)
-        ?.addEventListener('click', spy);
+      let el = doc.querySelector(`#expandedSideBar a.systemMainMenu[data-url="${url}"]`);
+      if (!el && url === 'academics/common/StudentCoursePage') {
+        const acadMenu = doc.querySelector('#acMenuCollapseHDG0067 .accordion-body');
+        el = doc.createElement('a');
+        el.className = 'dropdown-item menuFontStyle textColor2 systemMainMenu';
+        el.setAttribute('data-url', url);
+        el.textContent = 'Course Page';
+        acadMenu?.appendChild(el);
+      }
+      el?.addEventListener('click', spy);
     }
 
     render(
@@ -68,6 +76,9 @@ describe('QuickBar and Logout Shadow DOM UI components', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Timetable' }));
     expect(clickSpies.get('academics/common/StudentTimeTable')).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Course Page' }));
+    expect(clickSpies.get('academics/common/StudentCoursePage')).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Marks' }));
     expect(clickSpies.get('examinations/StudentMarkView')).toHaveBeenCalledTimes(1);
@@ -220,7 +231,7 @@ describe('QuickBar and Logout Shadow DOM UI components', () => {
     expect(profileNav?.nextElementSibling).toBe(logoutHost);
     expect(barControl?.lastElementChild).toBe(logoutHost);
 
-    // Left quick-bar holds Quick Search button first, followed by navigation links (Timetable..Outing)
+    // Left quick-bar holds Quick Search button first, followed by Course Page right next to Timetable
     const leftButtons = [...(host?.shadowRoot?.querySelectorAll('button') ?? [])];
     expect(leftButtons[0]?.getAttribute('aria-label')).toBe('Quick Search (Ctrl+K)');
     expect(leftButtons[0]?.querySelector('svg')).not.toBeNull();
@@ -228,6 +239,7 @@ describe('QuickBar and Logout Shadow DOM UI components', () => {
     expect(leftButtons.map((b) => b.textContent?.trim())).toEqual([
       'Search',
       'Timetable',
+      'Course Page',
       'Marks',
       'Grades',
       'Attendance',
@@ -386,11 +398,30 @@ describe('QuickBar and Logout Shadow DOM UI components', () => {
         doc={doc}
         adapter={vitapAdapter}
         settings={DEFAULT_SETTINGS}
+        activePage="course-page"
+      />,
+    );
+    const coursePageBtn = screen.getByRole('button', { name: 'Course Page' });
+    expect(coursePageBtn.getAttribute('aria-current')).toBe('page');
+    expect(coursePageBtn.classList.contains('is-active')).toBe(true);
+
+    rerender(
+      <QuickBar
+        doc={doc}
+        adapter={vitapAdapter}
+        settings={DEFAULT_SETTINGS}
         activePage="outing-weekend"
       />,
     );
     const outingBtn = screen.getByRole('button', { name: /Outing/i });
     expect(outingBtn.classList.contains('is-active')).toBe(true);
+
+    // Adapter detects course-page only when Course Page view content is present, not from sidebar links
+    const shellOnly = loadShellDoc();
+    shellOnly.querySelector('#expandedSideBar a[data-url="academics/common/StudentTimeTable"]')?.setAttribute('data-url', 'academics/common/StudentCoursePage');
+    expect(vitapAdapter.detectPage(shellOnly)).toBe('dashboard');
+    shellOnly.querySelector('#page-wrapper')!.innerHTML = '<form id="studentCoursePage" action="/vtop/academics/common/StudentCoursePage"></form>';
+    expect(vitapAdapter.detectPage(shellOnly)).toBe('course-page');
   });
 
   it('prevents duplicate mounts when mountQuickBar is invoked concurrently or repeatedly', async () => {

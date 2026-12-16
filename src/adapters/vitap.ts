@@ -7,10 +7,12 @@ export type VtopPageKind =
   | 'marks'
   | 'grade-history'
   | 'outing-weekend'
-  | 'outing-general';
+  | 'outing-general'
+  | 'course-page';
 
 export type VtopNavTarget =
   | 'timetable'
+  | 'course-page'
   | 'marks'
   | 'grades'
   | 'attendance'
@@ -68,6 +70,8 @@ export const VITAP_SELECTORS: VitapSelectorMap = {
       '#expandedSideBar a.systemMainMenu[data-url="hostel/StudentWeekendOuting"], #sidePanel a[data-url="hostel/StudentWeekendOuting"]',
     'outing-general':
       '#expandedSideBar a.systemMainMenu[data-url="hostel/StudentLeaveSelection"], #sidePanel a[data-url="hostel/StudentLeaveSelection"]',
+    'course-page':
+      '#expandedSideBar a.systemMainMenu[data-url="academics/common/StudentCoursePage"], #sidePanel a[data-url="academics/common/StudentCoursePage"], #expandedSideBar a[data-url*="StudentCoursePage" i], #sidePanel a[data-url*="StudentCoursePage" i], a[data-url="academics/common/StudentCoursePage"]',
   },
   pageMarkers: {
     timetable: '#studentTimeTable',
@@ -77,6 +81,8 @@ export const VITAP_SELECTORS: VitapSelectorMap = {
     'outing-weekend':
       '[data-vh-weekend-table="true"], form[action*="WeekendOuting" i], #weekendOutingForm',
     'outing-general': '.ls-wrap, #tab-out, #panel-out',
+    'course-page':
+      '#studentCoursePage, #studentCoursePageForm, #CoursePageForm, form[name*="CoursePage" i], form[action*="StudentCoursePage" i], form[action*="CoursePage" i]',
   },
   privacySensitiveSelectors: {
     marks: [
@@ -281,6 +287,18 @@ export function createVitapAdapter(
         return kind;
       }
     }
+    if (selectors === VITAP_SELECTORS) {
+      const headings = scope.querySelectorAll('.box-title, h1, h2, h3, h4');
+      for (const heading of headings) {
+        if (heading.closest('#sidePanel, #expandedSideBar')) {
+          continue;
+        }
+        const text = (heading.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (/^course\s+page\b/i.test(text)) {
+          return 'course-page';
+        }
+      }
+    }
     return isLoggedIn(doc) ? 'dashboard' : 'unknown';
   };
 
@@ -292,6 +310,25 @@ export function createVitapAdapter(
     const trigger = safeQuery(doc, selector);
     if (!trigger) {
       return { ok: false, reason: 'element-not-found' };
+    }
+    const isAnchor = trigger instanceof HTMLAnchorElement || trigger.tagName === 'A';
+    const hrefAttr = isAnchor ? (trigger.getAttribute('href') ?? '') : '';
+    const shouldPreventJsHref =
+      isAnchor &&
+      /^\s*javascript:/i.test(hrefAttr) &&
+      (trigger.hasAttribute('data-url') ||
+        /^\s*javascript:\s*(?:void\s*\(\s*0?\s*\)\s*;?|;?\s*)$/i.test(hrefAttr));
+    if (shouldPreventJsHref) {
+      const preventJsHref = (ev: Event) => {
+        ev.preventDefault();
+      };
+      trigger.addEventListener('click', preventJsHref);
+      try {
+        trigger.click();
+      } finally {
+        trigger.removeEventListener('click', preventJsHref);
+      }
+      return { ok: true };
     }
     trigger.click();
     return { ok: true };

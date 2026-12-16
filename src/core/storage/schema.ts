@@ -62,6 +62,7 @@ export interface ExtensionSettings {
   privacyPeek: boolean;
   privacyMaskIdentity: boolean;
   showNativeTimetable: boolean;
+  renameCourseMaterialsByTopic: boolean;
 }
 
 export interface SettingsPatch {
@@ -71,6 +72,7 @@ export interface SettingsPatch {
   privacyPeek?: boolean;
   privacyMaskIdentity?: boolean;
   showNativeTimetable?: boolean;
+  renameCourseMaterialsByTopic?: boolean;
 }
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
@@ -92,6 +94,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   privacyPeek: false,
   privacyMaskIdentity: false,
   showNativeTimetable: false,
+  renameCourseMaterialsByTopic: true,
 };
 
 /** Clamp an attendance percentage target to integer/finite [1, 100], falling back to default 75. */
@@ -119,5 +122,7 @@ export function normalizeSettings(raw?: SettingsPatch | null): ExtensionSettings
     privacyPeek: raw?.privacyPeek ?? DEFAULT_SETTINGS.privacyPeek,
     privacyMaskIdentity: raw?.privacyMaskIdentity ?? DEFAULT_SETTINGS.privacyMaskIdentity,
     showNativeTimetable: raw?.showNativeTimetable ?? DEFAULT_SETTINGS.showNativeTimetable,
+    renameCourseMaterialsByTopic:
+      raw?.renameCourseMaterialsByTopic ?? DEFAULT_SETTINGS.renameCourseMaterialsByTopic,
   };
 }

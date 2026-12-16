@@ -126,10 +126,17 @@ describe('Popup and Options UI', () => {
     const peekToggle = screen.getByLabelText(/Allow click\/hover to peek/i);
     fireEvent.click(peekToggle);
 
+    const renameMaterialsToggle = screen.getByLabelText(
+      /Rename downloaded Course Page materials after topic/i,
+    ) as HTMLInputElement;
+    expect(renameMaterialsToggle.checked).toBe(true);
+    fireEvent.click(renameMaterialsToggle);
+
     await waitFor(async () => {
       const settings = await getSettings();
       expect(settings.isNinePointer).toBe(true);
       expect(settings.privacyPeek).toBe(true);
+      expect(settings.renameCourseMaterialsByTopic).toBe(false);
     });
   });
 });
