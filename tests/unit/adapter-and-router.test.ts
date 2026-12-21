@@ -236,6 +236,20 @@ describe('vitap adapter (null stubs and injected selectors)', () => {
     expect(noopAdapter.triggerNav(doc, 'marks')).toEqual({ ok: true });
     expect(noopDelegatedDefaultPrevented).toBe(true);
   });
+
+  it('detects course-page when #CoursePageLectureDetail form is present without a heading fallback', () => {
+    const doc = makeDocument(`
+      <html>
+        <body>
+          <div id="core-container">
+            <form id="CoursePageLectureDetail"></form>
+          </div>
+        </body>
+      </html>
+    `);
+
+    expect(vitapAdapter.detectPage(doc)).toBe('course-page');
+  });
 });
 
 describe('MutationObserver SPA router', () => {

@@ -1,12 +1,12 @@
 {
   "name": "vitap-vtop-helper",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "license": "MIT",
-  "homepage": "https://github.com/Kal-culator/vplus",
+  "homepage": "https://github.com/Kal-culator/V-Plus",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Kal-culator/vplus.git"
+    "url": "https://github.com/Kal-culator/V-Plus.git"
   },
   "type": "module",
   "engines": {

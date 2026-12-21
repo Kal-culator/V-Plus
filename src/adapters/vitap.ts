@@ -82,7 +82,7 @@ export const VITAP_SELECTORS: VitapSelectorMap = {
       '[data-vh-weekend-table="true"], form[action*="WeekendOuting" i], #weekendOutingForm',
     'outing-general': '.ls-wrap, #tab-out, #panel-out',
     'course-page':
-      '#studentCoursePage, #studentCoursePageForm, #CoursePageForm, form[name*="CoursePage" i], form[action*="StudentCoursePage" i], form[action*="CoursePage" i]',
+      '#studentCoursePage, #studentCoursePageForm, #CoursePageForm, #CoursePageLectureDetail, form[name*="CoursePage" i], form[action*="StudentCoursePage" i], form[action*="CoursePage" i]',
   },
   privacySensitiveSelectors: {
     marks: [

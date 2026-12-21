@@ -35,10 +35,11 @@ function resolveRepositoryUrl(meta: PackageRepoMeta): string {
 export const REPOSITORY_URL = resolveRepositoryUrl(packageMeta as PackageRepoMeta);
 
 export function getExtensionVersion(): string {
+  const fallback = (packageMeta as { version?: string }).version || '1.4.1';
   try {
-    return browser?.runtime?.getManifest?.()?.version || '1.1';
+    return browser?.runtime?.getManifest?.()?.version || fallback;
   } catch {
-    return '1.1';
+    return fallback;
   }
 }
 
@@ -200,24 +201,58 @@ export function AttendanceDefaultsFields({
   );
 }
 
-/** Shared Popup and Options footer showing storage guarantee, GitHub link, and disclaimer. */
+export const CHROME_REVIEWS_URL =
+  'https://chromewebstore.google.com/detail/ibdahidleidcipnaemdjblmpbjpeeceo/reviews';
+export const REVIEW_URL =
+  import.meta.env.BROWSER === 'firefox' ? '' : CHROME_REVIEWS_URL;
+
+interface FooterLinkItem {
+  label: string;
+  href: string;
+}
+
+/** Shared compact single-line Popup and Options footer. */
 export function ExtensionFooter() {
+  const links: FooterLinkItem[] = [];
+  if (REPOSITORY_URL) {
+    links.push({ label: 'GitHub', href: REPOSITORY_URL });
+    links.push({
+      label: 'Report a Bug',
+      href: `${REPOSITORY_URL.replace(/\/+$/, '')}/issues`,
+    });
+  }
+  if (REVIEW_URL) {
+    links.push({ label: 'Rate V+', href: REVIEW_URL });
+  }
+
   return (
-    <footer className="vh-footer vh-footer-stack">
-      <div className="vh-footer-meta">
-        <span>Data stored locally in chrome.storage.local</span>
-        {REPOSITORY_URL && (
+    <footer className="vh-footer vh-popup-footer">
+      {links.flatMap((link, idx) => {
+        const anchor = (
           <a
+            key={link.label}
             className="vh-footer-link"
-            href={REPOSITORY_URL}
+            href={link.href}
             target="_blank"
             rel="noopener noreferrer"
           >
-            Open Source (GitHub)
+            {link.label}
           </a>
-        )}
-      </div>
-      <span className="vh-disclaimer">{UNOFFICIAL_DISCLAIMER}</span>
+        );
+        if (idx === 0) {
+          return [anchor];
+        }
+        return [
+          <span
+            key={`sep-${link.label}`}
+            className="vh-footer-sep"
+            aria-hidden="true"
+          >
+            •
+          </span>,
+          anchor,
+        ];
+      })}
     </footer>
   );
 }
