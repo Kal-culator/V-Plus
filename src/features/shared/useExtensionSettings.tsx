@@ -35,7 +35,7 @@ function resolveRepositoryUrl(meta: PackageRepoMeta): string {
 export const REPOSITORY_URL = resolveRepositoryUrl(packageMeta as PackageRepoMeta);
 
 export function getExtensionVersion(): string {
-  const fallback = (packageMeta as { version?: string }).version || '1.4.1';
+  const fallback = (packageMeta as { version?: string }).version || '1.4.2';
   try {
     return browser?.runtime?.getManifest?.()?.version || fallback;
   } catch {

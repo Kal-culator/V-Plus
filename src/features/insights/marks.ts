@@ -7,6 +7,17 @@ interface Comp {
   status: string;
   scored: number;
   wmark: number;
+  hasScore: boolean;
+}
+interface CourseSummary {
+  internalsScored: number;
+  internalsWeight: number;
+  examScored: number;
+  examWeight: number;
+  hasPostedExam: boolean;
+  overallScored: number;
+  overallWeight: number;
+  overallPercent: number;
 }
 interface MCourse {
   code: string;
@@ -110,13 +121,15 @@ function parse(doc: Document): { outer: Element; courses: MCourse[] } | null {
     const comps: Comp[] = [];
     for (const tr of inner.querySelectorAll('tr.tableContent-level1')) {
       const c = tr.children;
+      const rawWmark = parseFloat(txt(c[6]));
       comps.push({
         title: txt(c[1]),
         max: parseFloat(txt(c[2])) || 0,
         weight: parseFloat(txt(c[3])) || 0,
         status: txt(c[4]),
         scored: parseFloat(txt(c[5])) || 0,
-        wmark: parseFloat(txt(c[6])) || 0,
+        wmark: Number.isFinite(rawWmark) ? rawWmark : 0,
+        hasScore: Number.isFinite(rawWmark),
       });
     }
     courses.push({
@@ -147,7 +160,7 @@ function setRowEyeButton(doc: Document, eyeBtn: HTMLButtonElement, revealed: boo
   eyeBtn.replaceChildren(makeEyeSvg(doc, revealed));
 }
 
-/** Sync #vh-marks-card header average, row scores, exam values, and progress bars with Privacy Mode state. */
+/** Sync #vh-marks-card row scores, exam values, and progress bars with Privacy Mode state. */
 export function syncMarksSummaryPrivacy(doc: Document = document): void {
   const card = doc.getElementById('vh-marks-card');
   if (!card) {
@@ -190,19 +203,6 @@ export function syncMarksSummaryPrivacy(doc: Document = document): void {
       setRowEyeButton(doc, eyeBtn, revealed);
     }
   }
-
-  const sub = card.querySelector('.vh-card-sub');
-  if (sub instanceof HTMLElement && sub.dataset.vhReal) {
-    const allCoursesRevealed =
-      !privacyEnabled ||
-      globalPeek ||
-      (courseEls.length > 0 &&
-        courseEls.every((d) => d.getAttribute('data-vh-peeked') === 'true'));
-    const nextSub = allCoursesRevealed ? sub.dataset.vhReal : (sub.dataset.vhMasked ?? sub.dataset.vhReal);
-    if (sub.textContent !== nextSub) {
-      sub.textContent = nextSub;
-    }
-  }
 }
 
 function bindPrivacySync(doc: Document): void {
@@ -218,12 +218,35 @@ function bindPrivacySync(doc: Document): void {
   });
 }
 
-function courseEl(c: MCourse, doc: Document): HTMLDetailsElement {
+function summarizeCourseMarks(c: MCourse): CourseSummary {
   const internal = c.comps.filter((x) => !EXAM_RE.test(x.title));
-  const exam = c.comps.filter((x) => EXAM_RE.test(x.title));
-  const got = internal.reduce((n, x) => n + x.wmark, 0);
-  const out = internal.reduce((n, x) => n + x.weight, 0);
-  const pct = out ? (got / out) * 100 : 0;
+  const postedExam = c.comps.filter(
+    (x) => EXAM_RE.test(x.title) && x.weight > 0 && x.hasScore,
+  );
+  const internalsScored = internal.reduce((n, x) => n + x.wmark, 0);
+  const internalsWeight = internal.reduce((n, x) => n + x.weight, 0);
+  const examScored = postedExam.reduce((n, x) => n + x.wmark, 0);
+  const examWeight = postedExam.reduce((n, x) => n + x.weight, 0);
+  const hasPostedExam = examWeight > 0;
+  const overallScored = hasPostedExam ? internalsScored + examScored : internalsScored;
+  const overallWeight = hasPostedExam ? internalsWeight + examWeight : internalsWeight;
+  const overallPercent = overallWeight > 0 ? (overallScored / overallWeight) * 100 : 0;
+
+  return {
+    internalsScored,
+    internalsWeight,
+    examScored,
+    examWeight,
+    hasPostedExam,
+    overallScored,
+    overallWeight,
+    overallPercent,
+  };
+}
+
+function courseEl(c: MCourse, doc: Document): HTMLDetailsElement {
+  const s = summarizeCourseMarks(c);
+  const pct = s.overallPercent;
 
   const d = makeEl(doc, 'details', 'vh-course');
   d.style.setProperty('--tone', tone(pct));
@@ -242,24 +265,28 @@ function courseEl(c: MCourse, doc: Document): HTMLDetailsElement {
   fill.style.setProperty('--w', wVal);
   bar.append(fill);
 
-  const internalsReal = `Internals ${fmt(got)} / ${fmt(out)} posted`;
-  mid.append(
-    bar,
-    markMaskAttrs(
-      makeEl(doc, 'span', 'vh-internals', internalsReal),
-      internalsReal,
-      'Internals •••• / •• posted',
-    ),
-  );
-  if (exam.length) {
-    const eg = exam.reduce((n, x) => n + x.wmark, 0);
-    const ew = exam.reduce((n, x) => n + x.weight, 0);
-    const examReal = `Exam ${fmt(eg)} / ${fmt(ew)}`;
+  mid.append(bar);
+  if (s.hasPostedExam) {
+    const breakdownReal = `Internals ${fmt(s.internalsScored)} / ${fmt(s.internalsWeight)} · Exam ${fmt(s.examScored)} / ${fmt(s.examWeight)}`;
     mid.append(
-      markMaskAttrs(makeEl(doc, 'span', 'vh-exam', examReal), examReal, 'Exam ••••'),
+      markMaskAttrs(
+        makeEl(doc, 'span', 'vh-exam', breakdownReal),
+        breakdownReal,
+        'Internals •••• · Exam ••••',
+      ),
     );
-  } else if (/theory/i.test(c.kind)) {
-    mid.append(makeEl(doc, 'span', 'vh-exam', 'Exam: not posted yet'));
+  } else {
+    const internalsReal = `Internals ${fmt(s.internalsScored)} / ${fmt(s.internalsWeight)} posted`;
+    mid.append(
+      markMaskAttrs(
+        makeEl(doc, 'span', 'vh-internals', internalsReal),
+        internalsReal,
+        'Internals •••• / •• posted',
+      ),
+    );
+    if (/theory/i.test(c.kind)) {
+      mid.append(makeEl(doc, 'span', 'vh-exam', 'Exam: not posted yet'));
+    }
   }
 
   const pctText = `${pct.toFixed(1)}%`;
@@ -311,33 +338,9 @@ function courseEl(c: MCourse, doc: Document): HTMLDetailsElement {
 
 function build(courses: MCourse[], doc: Document): HTMLElement {
   const card = makeEl(doc, 'section', 'vh-card');
-  const postedPcts: number[] = [];
-  for (const c of courses) {
-    const inn = c.comps.filter((x) => !EXAM_RE.test(x.title));
-    const w = inn.reduce((n, x) => n + x.weight, 0);
-    if (w > 0) {
-      postedPcts.push((inn.reduce((n, x) => n + x.wmark, 0) / w) * 100);
-    }
-  }
-  const hasPosted = postedPcts.length > 0;
-  const avg = hasPosted
-    ? postedPcts.reduce((n, p) => n + p, 0) / postedPcts.length
-    : 0;
-
   const head = makeEl(doc, 'div', 'vh-card-head');
   const left = makeEl(doc, 'div');
-  const subReal = hasPosted
-    ? `${courses.length} courses · average ${fmt(avg)}% of the marks posted so far`
-    : `${courses.length} courses · no marks posted yet`;
-  const subEl = makeEl(doc, 'div', 'vh-card-sub', subReal);
-  if (hasPosted) {
-    markMaskAttrs(
-      subEl,
-      subReal,
-      `${courses.length} courses · average •••• of the marks posted so far`,
-    );
-  }
-  left.append(makeEl(doc, 'h3', 'vh-card-title', 'Marks summary'), subEl);
+  left.append(makeEl(doc, 'h3', 'vh-card-title', 'Marks summary'));
   const toggle = makeEl(doc, 'button', 'vh-chip', 'Expand all');
   toggle.type = 'button';
   const chips = makeEl(doc, 'div', 'vh-chips');

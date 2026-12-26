@@ -43,13 +43,13 @@ describe('Popup and Options UI', () => {
     cleanup();
   });
 
-  it('renders compact V+ / v1.4.1 header, 12 toggles in 3 groups, aligned 9-Pointer Mode, and 1-line GitHub footer in Popup and persists changes', async () => {
+  it('renders compact V+ / v1.4.2 header, 12 toggles in 3 groups, aligned 9-Pointer Mode, and 1-line GitHub footer in Popup and persists changes', async () => {
     render(<PopupApp />);
 
     const brand = document.querySelector('header.vh-header .vh-brand');
     expect(brand).not.toBeNull();
     expect(screen.getByRole('heading', { name: 'V+' })).toBeDefined();
-    expect(brand?.querySelector('.vh-version')?.textContent?.trim()).toBe('v1.4.1');
+    expect(brand?.querySelector('.vh-version')?.textContent?.trim()).toBe('v1.4.2');
     expect(document.body.textContent).not.toMatch(/Local-only\s*•\s*Offline/i);
     expect(screen.getByRole('button', { name: /Open VTOP/i })).toBeDefined();
     expect(screen.getByRole('button', { name: /Options/i })).toBeDefined();
@@ -215,7 +215,7 @@ describe('Popup and Options UI', () => {
     });
   });
 
-  it('renders grouped OptionsApp opening in tab with V+ / v1.4.1 header, 3 toggle groups, 1-line footer, and persists sub-settings', async () => {
+  it('renders grouped OptionsApp opening in tab with V+ / v1.4.2 header, 3 toggle groups, 1-line footer, and persists sub-settings', async () => {
     expect(optionsIndexHtml).toContain(
       '<meta name="manifest.open_in_tab" content="true" />',
     );
@@ -225,7 +225,7 @@ describe('Popup and Options UI', () => {
     const brand = document.querySelector('header.vh-header .vh-brand');
     expect(brand).not.toBeNull();
     expect(screen.getByRole('heading', { name: 'V+' })).toBeDefined();
-    expect(brand?.querySelector('.vh-version')?.textContent?.trim()).toBe('v1.4.1');
+    expect(brand?.querySelector('.vh-version')?.textContent?.trim()).toBe('v1.4.2');
     expect(document.body.textContent).not.toMatch(/Local-only\s*•\s*Offline/i);
     expect(screen.getByRole('button', { name: /Open VTOP/i })).toBeDefined();
 
